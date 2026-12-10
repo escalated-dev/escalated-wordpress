@@ -56,6 +56,8 @@ class Api_Bootstrap
             new Newsletter_Settings_Controller,
             new Newsletter_Controller,
             new Newsletter_Esp_Webhook_Controller,
+            // AI assist (docs/ai-assist.md): every route answers 404 while it is off.
+            new Ai_Assist_Controller,
         ];
 
         // Optional public surfaces: registered only while switched on.
