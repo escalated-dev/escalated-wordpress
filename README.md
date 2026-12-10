@@ -144,7 +144,7 @@ Needs WordPress 6.0+ and PHP 8.1+. The [installation guide](docs/installation.md
 - [All features](docs/features.md) · [Installation](docs/installation.md) · [Screenshots](docs/screenshots.md)
 - [Shortcodes, ticket subjects and translations](docs/customization.md) · [REST API and ticket merge](docs/rest-api.md)
 - [Access control](docs/access-control.md) · [Ticket access and routing](docs/ticket-access-and-routing.md) · [Workflows](docs/workflows.md)
-- [Inbound email](docs/inbound-email.md) · [Webhooks](docs/webhooks.md) · [Guest access](docs/guest-access.md)
+- [Inbound email](docs/inbound-email.md) · [Agent reply by email](docs/agent-email-replies.md) · [Webhooks](docs/webhooks.md) · [Guest access](docs/guest-access.md)
 - [Embedding the widget](docs/embedding-the-widget.md) · [Embedding the admin](docs/embedding-admin.md)
 - [Scheduled tasks and database connection](docs/operations.md) · [Newsletters](docs/newsletters.md) · [Development](docs/development.md)
 

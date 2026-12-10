@@ -74,6 +74,10 @@ Yes. Generate API tokens from the Escalated admin panel. Authenticate requests u
 
 Configure your email provider (Mailgun, Postmark, or Amazon SES) in the Escalated settings. Point the provider's webhook URL to your site's webhook endpoint. Incoming emails will automatically create new tickets or be appended as replies to existing ones. A reply is accepted only from the ticket's requester and is posted as that requester; mail from anyone else opens a new ticket. Set an inbound secret so replies are matched by the signed Reply-To address rather than guessable Message-IDs or subject references.
 
+= Can agents answer a ticket by replying to the notification email? =
+
+Yes, if an admin turns on **Agent replies by email** (off by default) under **Escalated > Settings > Replies by email**. It needs inbound email and an inbound secret. Staff notifications then carry a Reply-To address signed for that agent, and the reply posts on the ticket as them, or as an internal note when it starts with `#note`. The reply is checked against the agent's account email, their access to the ticket and sender authentication before it posts; otherwise the agent gets a short notice saying why. See docs/agent-email-replies.md.
+
 = Can I customize the frontend portal styles? =
 
 Yes. The frontend styles use CSS custom properties (variables). Override the `--escalated-primary`, `--escalated-success`, and other variables in your theme's CSS to match your branding.
@@ -96,6 +100,11 @@ Yes. Internal notes are visible only to agents and admins. They are never shown 
 6. Customer portal ticket view with reply form.
 
 == Changelog ==
+
+= Unreleased =
+* Added: agent reply by email, off by default. Staff answer a ticket by replying to its notification; `#note` makes the reply an internal note. Settings under Escalated > Settings > Replies by email.
+* Added: settings for whether an emailed reply reopens a resolved or closed ticket, and for cutting the quoted history from a requester's emailed reply. The defaults keep today's behaviour.
+* Fixed: every recipient of a ticket notification now gets the threading headers, not only the first.
 
 = 1.2.0 =
 * Added: public-ticket Contact model with email-based dedupe (Pattern B).

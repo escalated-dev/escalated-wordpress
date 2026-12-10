@@ -3,6 +3,15 @@
 All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
+### Added
+- Agent reply by email (off by default). While on, staff notifications carry a Reply-To signed for that person (`reply+{ticket}.a{user}.{mac}@domain`); replying from their mailbox posts the answer on the ticket as them, or an internal note when the reply starts with `#note`. Rejected replies are kept with a reason, fire `escalated_agent_email_reply_rejected`, and send the agent a notice (at most three an hour). Sender authentication uses SES receipt verdicts, or an `Authentication-Results` header from a mail server listed as trusted. Settings under **Escalated > Settings > Replies by email**. See docs/agent-email-replies.md.
+- `reopen_on_requester_reply` (default `always`, as before) and `reopen_on_agent_reply` (default `never`) decide whether an emailed reply reopens a resolved or closed ticket; `strip_quoted_requester_replies` (default off) cuts the quoted history from a requester's emailed reply.
+
+### Fixed
+- Every recipient of a ticket notification now gets the threading headers (`Message-ID`, `In-Reply-To`, `References`, `Reply-To`). Only the first email of a notification had them, and the context could stay set and reach an unrelated email sent later in the same request.
+
+### Upgrading
+- No migrations. With the new options at their defaults, inbound and outbound mail behave as before, apart from the threading fix above.
 
 ## [1.6.14] - 2026-11-25
 ### Security
