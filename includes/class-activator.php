@@ -4,7 +4,7 @@ namespace Escalated;
 
 class Activator
 {
-    public const SCHEMA_VERSION = 'sso-message-ids-1';
+    public const SCHEMA_VERSION = 'ai-assist-1';
 
     /**
      * Run on plugin activation.
@@ -845,6 +845,49 @@ class Activator
             KEY auditable (auditable_type, auditable_id),
             KEY user_id (user_id),
             KEY action (action),
+            KEY created_at (created_at)
+        ) $charset_collate;";
+        Escalated::schema_delta($sql);
+
+        // 38. escalated_ai_connections — AI assist provider connections
+        // (docs/ai-assist.md). api_key holds a SecretBox-sealed value and is
+        // never sent to the browser. Nothing reads this table while AI assist
+        // is off.
+        $sql = "CREATE TABLE {$prefix}ai_connections (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            name VARCHAR(100) NOT NULL,
+            driver VARCHAR(32) NOT NULL,
+            base_url VARCHAR(500) NOT NULL,
+            api_key TEXT NULL,
+            model VARCHAR(200) NOT NULL,
+            is_active TINYINT(1) NOT NULL DEFAULT 1,
+            created_at DATETIME,
+            updated_at DATETIME,
+            PRIMARY KEY  (id)
+        ) $charset_collate;";
+        Escalated::schema_delta($sql);
+
+        // 39. escalated_ai_requests — AI assist usage log, one row per agent
+        // request. Metadata only unless the admin turns on ai_log_content;
+        // prompt and response are then SecretBox-sealed. No foreign keys: a
+        // row outlives the ticket, connection and user it names.
+        $sql = "CREATE TABLE {$prefix}ai_requests (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            user_id BIGINT UNSIGNED NULL,
+            ticket_id BIGINT UNSIGNED NULL,
+            ai_connection_id BIGINT UNSIGNED NULL,
+            feature VARCHAR(32) NOT NULL,
+            model VARCHAR(200) NULL,
+            input_tokens INT UNSIGNED NULL,
+            output_tokens INT UNSIGNED NULL,
+            duration_ms INT UNSIGNED NULL,
+            status VARCHAR(16) NOT NULL,
+            error VARCHAR(500) NULL,
+            prompt LONGTEXT NULL,
+            response LONGTEXT NULL,
+            created_at DATETIME,
+            updated_at DATETIME,
+            PRIMARY KEY  (id),
             KEY created_at (created_at)
         ) $charset_collate;";
         Escalated::schema_delta($sql);
