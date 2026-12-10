@@ -2,8 +2,11 @@
 
 namespace Escalated\Services;
 
+use Escalated\Mail\Email_Threading;
+use Escalated\Mail\Quoted_Reply;
 use Escalated\Models\Setting;
 use Escalated\Models\Ticket;
+use Escalated\Support\InboundEmailSettings;
 
 class NotificationService
 {
@@ -372,7 +375,7 @@ class NotificationService
      * The From header for notification emails: the notification sender
      * settings, falling back to the site name and admin email.
      */
-    protected function from_header(): string
+    public function from_header(): string
     {
         $name = trim((string) Setting::get('notification_from_name', ''));
         $email = (string) Setting::get('notification_from_email', '');
@@ -523,7 +526,7 @@ class NotificationService
 
         foreach ($recipients as $recipient_email) {
             if (is_email($recipient_email)) {
-                wp_mail($recipient_email, $subject, $body, $headers);
+                wp_mail($recipient_email, $subject, $this->with_reply_marker($body, $ticket, $recipient_email), $headers);
             }
         }
 
@@ -680,11 +683,32 @@ class NotificationService
 
         foreach ($recipients as $recipient_email) {
             if (is_email($recipient_email)) {
-                wp_mail($recipient_email, $subject, $body, $headers);
+                wp_mail($recipient_email, $subject, $this->with_reply_marker($body, $ticket, $recipient_email), $headers);
             }
         }
 
         do_action('escalated_notification_reply_created_sent', $reply, $ticket, $recipients);
+    }
+
+    /**
+     * Put the "reply above this line" marker at the top of a notification
+     * while agent replies by email or requester quote stripping is on, and,
+     * for a recipient whose copy carries an agent Reply-To, the line telling
+     * them they can answer by replying (docs/agent-email-replies.md). With
+     * both options off the body is unchanged.
+     */
+    private function with_reply_marker(string $body, object $ticket, string $recipient_email): string
+    {
+        if (! InboundEmailSettings::reply_marker_enabled()) {
+            return $body;
+        }
+
+        $top = Quoted_Reply::marker_line()."\n\n";
+        if (Email_Threading::uses_agent_reply_address($ticket, $recipient_email)) {
+            $top .= __('Reply to this email to answer the customer, or start with #note for an internal note.', 'escalated')."\n\n";
+        }
+
+        return $top.$body;
     }
 
     /**
