@@ -107,6 +107,12 @@
             "Settings",
             "escalated_settings_view",
             "escalated-settings"
+        ],
+        [
+            "sub",
+            "MCP server",
+            "escalated_settings_view",
+            "escalated-mcp"
         ]
     ],
     "rest": {
@@ -289,6 +295,11 @@
         "/escalated/v1/macros": [
             "GET"
         ],
+        "/escalated/v1/mcp": [
+            "DELETE",
+            "GET",
+            "POST"
+        ],
         "/escalated/v1/mobile/guest/lookup": [
             "POST"
         ],
@@ -452,6 +463,7 @@
         "admin_init @10 Escalated\\Admin\\Admin_Departments::handle_actions (1)",
         "admin_init @10 Escalated\\Admin\\Admin_Escalation_Rules::handle_actions (1)",
         "admin_init @10 Escalated\\Admin\\Admin_Macros::handle_actions (1)",
+        "admin_init @10 Escalated\\Admin\\Admin_Mcp::handle_post (1)",
         "admin_init @10 Escalated\\Admin\\Admin_Roles::handle_actions (1)",
         "admin_init @10 Escalated\\Admin\\Admin_Settings::handle_save (1)",
         "admin_init @10 Escalated\\Admin\\Admin_Skills::handle_actions (1)",
@@ -535,12 +547,14 @@
         "rest_dispatch_request @5 Escalated\\Support\\AccessEnforcer::check (4)",
         "rest_dispatch_request @9223372036854775807 Closure@includes/Services/TicketAccess.php (4)",
         "rest_post_dispatch @10 Escalated\\Api\\Widget_Cors::post_dispatch (3)",
+        "rest_post_dispatch @20 Escalated\\Api\\Mcp_Controller::finish_response (3)",
         "rest_pre_dispatch @0 Escalated\\Api\\Widget_Cors::pre_dispatch (3)",
         "rest_pre_serve_request @0 Escalated\\Api\\Widget_Cors::disable_core_cors (4)",
         "rest_pre_serve_request @10 Escalated\\Api\\Attachment_Controller::serve_raw (4)",
         "rest_pre_serve_request @10 Escalated\\Api\\Sso_Controller::serve_metadata (3)",
         "rest_pre_serve_request @10 Escalated\\Api\\Widget_Script_Controller::serve_raw (4)",
         "rest_request_before_callbacks @0 Closure@includes/Services/TicketAccess.php (3)",
+        "rest_request_before_callbacks @10 Escalated\\Api\\Mcp_Controller::keep_invalid_json (3)",
         "template_redirect @10 Escalated\\Frontend\\Newsletter_Public_Routes::handle (1)",
         "tickets_page_escalated-api-tokens @10 Escalated\\Admin\\Admin_Api_Tokens::render (1)",
         "tickets_page_escalated-automations @10 Escalated\\Admin\\Admin_Automations::render (1)",
@@ -549,6 +563,7 @@
         "tickets_page_escalated-departments @10 Escalated\\Admin\\Admin_Departments::render (1)",
         "tickets_page_escalated-escalation-rules @10 Escalated\\Admin\\Admin_Escalation_Rules::render (1)",
         "tickets_page_escalated-macros @10 Escalated\\Admin\\Admin_Macros::render (1)",
+        "tickets_page_escalated-mcp @10 Escalated\\Admin\\Admin_Mcp::render_settings (1)",
         "tickets_page_escalated-newsletters @10 Escalated\\Admin\\Admin_Newsletters::render (1)",
         "tickets_page_escalated-reports @10 Escalated\\Admin\\Admin_Reports::render (1)",
         "tickets_page_escalated-settings @10 Escalated\\Admin\\Admin_Settings::render (1)",
