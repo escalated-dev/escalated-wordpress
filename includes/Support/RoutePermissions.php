@@ -119,6 +119,10 @@ final class RoutePermissions
             ['*', '/admin/api-tokens/*', ['api_token.manage']],
             ['GET', '/admin/audit-logs', ['audit.view']],
 
+            // ---- MCP server (docs/mcp.md) -------------------------------------
+            // Each tool checks the permission it needs (McpTool::permissions_for).
+            ['*', '/mcp', []],
+
             // ---- Newsletters (ADR 2026-05-19-newsletter-system) ------------------
             ['*', '/admin/newsletters', ['newsletters.manage']],
             ['*', '/admin/newsletters/**', ['newsletters.manage']],
