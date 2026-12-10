@@ -3,6 +3,8 @@
 All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
+### Fixed
+- Internal notes are never emailed by the reply notification. If anything fired `escalated_reply_created` with an internal note, the note body was mailed to the site admin, the assigned agent and every follower but the requester, including followers who are not staff (any user can be added as a follower), and with ticket access off nothing filtered them out. Escalated's own note paths fire `escalated_internal_note_added` instead, which sends no email, so this only affected integrations firing the reply hook. Public reply emails are unchanged; escalated-laravel never emails internal notes either.
 
 ## [1.6.14] - 2026-11-25
 ### Security
