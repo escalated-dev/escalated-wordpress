@@ -3,6 +3,16 @@
 All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
+### Added
+- An MCP server, off by default (docs/mcp.md). Agents connect their own AI assistant (Claude Code, Claude Desktop, Cursor, VS Code and other MCP clients) to `POST /wp-json/escalated/v1/mcp`, and it works tickets as that agent: `list_tickets`, `get_ticket`, `search_knowledge_base`, `list_canned_responses`, `add_internal_note`, `update_ticket`, and `reply_to_customer` only when the admin allows it. Stateless JSON-RPC 2.0 over Streamable HTTP (protocol revisions 2025-06-18 and 2025-03-26), the same contract as escalated-laravel. Every tool runs with the agent's ticket visibility and, with roles & permissions on, permissions. Replies and notes it makes carry `metadata.source = "mcp"`.
+- **Escalated > MCP server** for admins: `mcp_enabled` (off), `mcp_allow_customer_replies` (off) and `mcp_allow_ticket_updates` (on), in the settings table with `ESCALATED_MCP_*` constants or environment variables (and the `escalated_mcp_config` filter) as the fallback. `ESCALATED_MCP_ALLOWED_ORIGINS` / `escalated_mcp_allowed_origins` list browser origins allowed besides the site's own.
+- **Escalated > AI assistants** for agents while MCP is on: makes the agent's own MCP tokens (shown once, with instructions for each client), lists them with when they were last used and revokes them.
+
+### Changed
+- API tokens of kind `mcp` (made on the AI assistants page) are refused with 403 on every REST route but the MCP endpoint and `auth/logout`. No existing token has a kind.
+
+### Upgrading
+- A nullable `kind` column is added to `{prefix}escalated_api_tokens` on upgrade (dbDelta). Nothing else changes while MCP is off.
 
 ## [1.6.14] - 2026-11-25
 ### Security

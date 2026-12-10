@@ -74,6 +74,10 @@ Yes. Generate API tokens from the Escalated admin panel. Authenticate requests u
 
 Configure your email provider (Mailgun, Postmark, or Amazon SES) in the Escalated settings. Point the provider's webhook URL to your site's webhook endpoint. Incoming emails will automatically create new tickets or be appended as replies to existing ones. A reply is accepted only from the ticket's requester and is posted as that requester; mail from anyone else opens a new ticket. Set an inbound secret so replies are matched by the signed Reply-To address rather than guessable Message-IDs or subject references.
 
+= Can agents use an AI assistant with Escalated? =
+
+Yes, if an admin turns on the MCP server (off by default) under **Escalated > MCP server**. Each agent then makes a token under **Escalated > AI assistants** and adds it to an MCP client such as Claude Code, Claude Desktop, Cursor or VS Code. The assistant sees only the tickets the agent can see, and by default can leave internal notes but not reply to customers. Escalated sends nothing anywhere: the assistant calls your site.
+
 = Can I customize the frontend portal styles? =
 
 Yes. The frontend styles use CSS custom properties (variables). Override the `--escalated-primary`, `--escalated-success`, and other variables in your theme's CSS to match your branding.
@@ -96,6 +100,9 @@ Yes. Internal notes are visible only to agents and admins. They are never shown 
 6. Customer portal ticket view with reply form.
 
 == Changelog ==
+
+= Unreleased =
+* Added: an MCP server, off by default. Agents connect their own AI assistant (Claude Code, Claude Desktop, Cursor, VS Code) under Escalated > AI assistants and it works tickets as them, with the same visibility and permissions. Admins turn it on and choose whether assistants may reply to customers or update tickets under Escalated > MCP server.
 
 = 1.2.0 =
 * Added: public-ticket Contact model with email-based dedupe (Pattern B).
