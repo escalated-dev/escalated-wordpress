@@ -61,6 +61,7 @@ class Postmark_Adapter
 
         // Parse headers.
         $headers = [];
+        $ordered_headers = [];
         $in_reply_to = null;
         $references = null;
         if (! empty($json['Headers']) && is_array($json['Headers'])) {
@@ -69,6 +70,9 @@ class Postmark_Adapter
                 $value = $header['Value'] ?? '';
                 if (! empty($name)) {
                     $headers[$name] = $value;
+                    if (is_scalar($name) && is_scalar($value)) {
+                        $ordered_headers[] = [(string) $name, (string) $value];
+                    }
                     if (strtolower($name) === 'in-reply-to') {
                         $in_reply_to = $value;
                     }
@@ -81,6 +85,12 @@ class Postmark_Adapter
                 }
             }
         }
+
+        // Sender authentication from the first Authentication-Results
+        // header in Postmark's Headers array, which lists the message's
+        // headers top first. Only that one is read: it is the one the
+        // receiving server added, and later ones arrived with the message.
+        $authentication = Sender_Authentication::from_ordered_headers($ordered_headers);
 
         // Parse attachments.
         $attachments = $this->parse_attachments($json);
@@ -97,6 +107,7 @@ class Postmark_Adapter
             references: $references,
             headers: $headers,
             attachments: $attachments,
+            authentication: $authentication,
         );
     }
 

@@ -376,6 +376,7 @@ class Ses_Adapter
             references: $references,
             headers: $headers,
             attachments: [],
+            authentication: $this->authentication($ses_message),
         );
     }
 
@@ -528,7 +529,30 @@ class Ses_Adapter
             references: $references,
             headers: $headers,
             attachments: $attachments,
+            authentication: $ses_context !== null ? $this->authentication($ses_context) : null,
         );
+    }
+
+    /**
+     * Sender authentication from the SES receipt verdicts
+     * (receipt.spfVerdict / dkimVerdict / dmarcVerdict). The SNS
+     * notification is signed by AWS and verified before this runs, so these
+     * are trusted; an Authentication-Results header inside the message is
+     * not read.
+     */
+    private function authentication(array $ses_message): ?array
+    {
+        $receipt = is_array($ses_message['receipt'] ?? null) ? $ses_message['receipt'] : [];
+        $mail = is_array($ses_message['mail'] ?? null) ? $ses_message['mail'] : [];
+
+        $dkim_signatures = [];
+        foreach ((array) ($mail['headers'] ?? []) as $header) {
+            if (is_array($header) && strcasecmp((string) ($header['name'] ?? ''), 'DKIM-Signature') === 0) {
+                $dkim_signatures[] = (string) ($header['value'] ?? '');
+            }
+        }
+
+        return Sender_Authentication::from_ses_receipt($receipt, isset($mail['source']) ? (string) $mail['source'] : null, $dkim_signatures);
     }
 
     /**
