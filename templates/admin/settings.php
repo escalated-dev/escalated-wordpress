@@ -25,6 +25,10 @@ $s = function ($key, $default = '') use ($settings) {
         <div class="notice notice-error is-dismissible">
             <p><?php esc_html_e('Embedding sites were not saved: every entry must be an origin such as https://shop.example.com or https://*.example.com, with no path. Other settings were saved.', 'escalated'); ?></p>
         </div>
+    <?php } elseif ($message === 'invalid_reply_by_email') { ?>
+        <div class="notice notice-error is-dismissible">
+            <p><?php esc_html_e('Some replies-by-email settings were not saved: allowed sender domains must be domain names such as example.com, and trusted mail servers names such as mx.example.com. Other settings were saved.', 'escalated'); ?></p>
+        </div>
     <?php } ?>
 
     <form method="post">
@@ -291,6 +295,111 @@ foreach ($priorities as $key => $data) {
                         <option value="tls" <?php selected($s('inbound_email_encryption'), 'tls'); ?>><?php esc_html_e('TLS', 'escalated'); ?></option>
                         <option value="none" <?php selected($s('inbound_email_encryption'), 'none'); ?>><?php esc_html_e('None', 'escalated'); ?></option>
                     </select>
+                </td>
+            </tr>
+        </table>
+
+        <!-- Replies by email (docs/agent-email-replies.md) -->
+        <?php
+        $reopen_options = [
+            'always' => __('Reopen resolved and closed tickets', 'escalated'),
+            'resolved_only' => __('Reopen resolved tickets only', 'escalated'),
+            'never' => __('Never change the status', 'escalated'),
+        ];
+?>
+        <h2 class="title" id="replies-by-email"><?php esc_html_e('Replies by email', 'escalated'); ?></h2>
+        <?php if (! $reply_secret_set) { ?>
+            <p class="description" data-testid="agent-replies-notice">
+                <?php esc_html_e('Agent replies by email need an inbound secret to sign each agent\'s reply address. Set the escalated_email_inbound_secret option or the ESCALATED_EMAIL_INBOUND_SECRET constant; until then agents keep the ticket\'s Reply-To and this option has no effect.', 'escalated'); ?>
+            </p>
+        <?php } ?>
+        <table class="form-table" role="presentation">
+            <tr>
+                <th scope="row"><?php esc_html_e('Agent replies by email', 'escalated'); ?></th>
+                <td>
+                    <input type="hidden" name="agent_replies_enabled" value="0">
+                    <label>
+                        <input type="checkbox" name="agent_replies_enabled" value="1"
+                            <?php checked($reply_by_email['agent_replies_enabled']); ?>>
+                        <?php esc_html_e('Staff can answer a ticket notification from their own mailbox. The reply posts on the ticket and is emailed to the customer.', 'escalated'); ?>
+                    </label>
+                </td>
+            </tr>
+            <tr>
+                <th scope="row"><?php esc_html_e('Require sender authentication', 'escalated'); ?></th>
+                <td>
+                    <input type="hidden" name="agent_replies_require_authentication" value="0">
+                    <label>
+                        <input type="checkbox" name="agent_replies_require_authentication" value="1"
+                            <?php checked($reply_by_email['agent_replies_require_authentication']); ?>>
+                        <?php esc_html_e('Accept a reply only when DMARC passes, or SPF and DKIM both pass, for the sender\'s domain.', 'escalated'); ?>
+                    </label>
+                </td>
+            </tr>
+            <tr>
+                <th scope="row"><?php esc_html_e('Tell staff when a reply is rejected', 'escalated'); ?></th>
+                <td>
+                    <input type="hidden" name="agent_replies_notify_on_rejection" value="0">
+                    <label>
+                        <input type="checkbox" name="agent_replies_notify_on_rejection" value="1"
+                            <?php checked($reply_by_email['agent_replies_notify_on_rejection']); ?>>
+                        <?php esc_html_e('Email the staff member at their account address, at most three times an hour.', 'escalated'); ?>
+                    </label>
+                </td>
+            </tr>
+            <tr>
+                <th scope="row">
+                    <label for="agent_replies_allowed_domains"><?php esc_html_e('Allowed sender domains', 'escalated'); ?></label>
+                </th>
+                <td>
+                    <textarea id="agent_replies_allowed_domains" name="agent_replies_allowed_domains" rows="2" class="regular-text" placeholder="example.com"><?php echo esc_textarea((string) $reply_by_email['agent_replies_allowed_domains']); ?></textarea>
+                    <p class="description"><?php esc_html_e('One per line or separated by commas. Leave empty to accept staff replies from any domain.', 'escalated'); ?></p>
+                </td>
+            </tr>
+            <tr>
+                <th scope="row">
+                    <label for="agent_replies_trusted_authserv_ids"><?php esc_html_e('Trusted mail servers', 'escalated'); ?></label>
+                </th>
+                <td>
+                    <textarea id="agent_replies_trusted_authserv_ids" name="agent_replies_trusted_authserv_ids" rows="2" class="regular-text" placeholder="mx.example.com"><?php echo esc_textarea((string) $reply_by_email['agent_replies_trusted_authserv_ids']); ?></textarea>
+                    <p class="description"><?php esc_html_e('The name at the start of your own mail server\'s Authentication-Results header, for example mx.google.com. Mailgun and Postmark need this for the sender check; until it is set, staff replies through them are rejected. Amazon SES needs nothing here.', 'escalated'); ?></p>
+                </td>
+            </tr>
+            <tr>
+                <th scope="row">
+                    <label for="reopen_on_requester_reply"><?php esc_html_e('When a customer replies by email', 'escalated'); ?></label>
+                </th>
+                <td>
+                    <select id="reopen_on_requester_reply" name="reopen_on_requester_reply">
+                        <?php foreach ($reopen_options as $value => $label) { ?>
+                            <option value="<?php echo esc_attr($value); ?>" <?php selected($reply_by_email['reopen_on_requester_reply'], $value); ?>><?php echo esc_html($label); ?></option>
+                        <?php } ?>
+                    </select>
+                    <p class="description"><?php esc_html_e('What the reply does to a resolved or closed ticket.', 'escalated'); ?></p>
+                </td>
+            </tr>
+            <tr>
+                <th scope="row">
+                    <label for="reopen_on_agent_reply"><?php esc_html_e('When staff reply by email', 'escalated'); ?></label>
+                </th>
+                <td>
+                    <select id="reopen_on_agent_reply" name="reopen_on_agent_reply">
+                        <?php foreach ($reopen_options as $value => $label) { ?>
+                            <option value="<?php echo esc_attr($value); ?>" <?php selected($reply_by_email['reopen_on_agent_reply'], $value); ?>><?php echo esc_html($label); ?></option>
+                        <?php } ?>
+                    </select>
+                    <p class="description"><?php esc_html_e('What the reply does to a resolved or closed ticket. Internal notes never change it.', 'escalated'); ?></p>
+                </td>
+            </tr>
+            <tr>
+                <th scope="row"><?php esc_html_e('Remove quoted text from customer replies', 'escalated'); ?></th>
+                <td>
+                    <input type="hidden" name="strip_quoted_requester_replies" value="0">
+                    <label>
+                        <input type="checkbox" name="strip_quoted_requester_replies" value="1"
+                            <?php checked($reply_by_email['strip_quoted_requester_replies']); ?>>
+                        <?php esc_html_e('Save only the new text above the quoted message. Staff replies by email are always trimmed.', 'escalated'); ?>
+                    </label>
                 </td>
             </tr>
         </table>
