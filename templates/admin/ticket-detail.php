@@ -15,6 +15,7 @@
  * @var array $attachments Ticket attachments.
  * @var object|null $sla_policy SLA policy if assigned.
  * @var string $message     Flash message key.
+ * @var array|null $ai      AI assist ({enabled, features}) or null while it is off.
  */
 if (! defined('ABSPATH')) {
     exit;
@@ -38,6 +39,7 @@ if ($ticket->requester_id) {
 }
 
 $nonce = wp_create_nonce('escalated_ticket_action_'.$ticket->id);
+$ai = $ai ?? null;
 ?>
 <div class="wrap">
     <h1 class="wp-heading-inline">
@@ -185,6 +187,28 @@ if ($requester_email) {
                         <input type="hidden" name="ticket_id" value="<?php echo esc_attr($ticket->id); ?>">
                         <input type="hidden" name="_escalated_nonce" value="<?php echo esc_attr($nonce); ?>">
 
+                        <?php if ($ai && ($ai['features']['suggest_reply'] || $ai['features']['rewrite'])) { ?>
+                            <div class="escalated-ai-toolbar" style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 8px;">
+                                <?php if ($ai['features']['suggest_reply']) { ?>
+                                    <button type="button" class="button escalated-ai-suggest"><?php esc_html_e('Suggest reply', 'escalated'); ?></button>
+                                <?php } ?>
+                                <?php if ($ai['features']['rewrite']) { ?>
+                                    <label class="screen-reader-text" for="escalated-ai-rewrite"><?php esc_html_e('Rewrite', 'escalated'); ?></label>
+                                    <select id="escalated-ai-rewrite" class="escalated-ai-rewrite">
+                                        <option value=""><?php esc_html_e('Rewrite...', 'escalated'); ?></option>
+                                        <option value="improve"><?php esc_html_e('Improve', 'escalated'); ?></option>
+                                        <option value="shorten"><?php esc_html_e('Shorten', 'escalated'); ?></option>
+                                        <option value="formal"><?php esc_html_e('More formal', 'escalated'); ?></option>
+                                        <option value="friendly"><?php esc_html_e('Friendlier', 'escalated'); ?></option>
+                                        <option value="proofread"><?php esc_html_e('Fix spelling and grammar', 'escalated'); ?></option>
+                                        <option value="translate"><?php esc_html_e('Translate...', 'escalated'); ?></option>
+                                    </select>
+                                <?php } ?>
+                                <button type="button" class="button-link escalated-ai-undo" hidden><?php esc_html_e('Undo', 'escalated'); ?></button>
+                                <span class="escalated-ai-status escalated-text-secondary" role="status" aria-live="polite"></span>
+                            </div>
+                        <?php } ?>
+
                         <?php
                             wp_editor('', 'reply_body', [
                                 'textarea_name' => 'reply_body',
@@ -287,6 +311,15 @@ if ($requester_email) {
 
         <!-- Sidebar -->
         <div style="width: 300px; flex-shrink: 0;">
+
+            <?php if ($ai && $ai['features']['summarize']) { ?>
+                <!-- AI assist summary: shown on demand, not saved. -->
+                <div class="escalated-card escalated-ai-summary" style="padding: 12px; margin-bottom: 12px;">
+                    <h4 class="escalated-text-primary" style="margin: 0 0 8px; font-size: 13px;"><?php esc_html_e('Summary', 'escalated'); ?></h4>
+                    <div class="escalated-ai-summary-text" style="white-space: pre-wrap; font-size: 13px; margin-bottom: 8px;" aria-live="polite"></div>
+                    <button type="button" class="button button-small escalated-ai-summarize"><?php esc_html_e('Summarize', 'escalated'); ?></button>
+                </div>
+            <?php } ?>
 
             <!-- Status -->
             <div class="escalated-card" style="padding: 12px; margin-bottom: 12px;">

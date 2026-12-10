@@ -147,7 +147,37 @@ class Admin_Tickets
 
         $message = isset($_GET['message']) ? sanitize_text_field(wp_unslash($_GET['message'])) : '';
 
+        // AI assist (docs/ai-assist.md): null while it is off or has no
+        // active connection, and then the screen shows nothing new.
+        $ai = (new \Escalated\Services\Ai\AiSettings)->page_prop();
+        if ($ai !== null) {
+            self::enqueue_ai_assist((int) $ticket->id, $ai);
+        }
+
         include ESCALATED_PLUGIN_DIR.'templates/admin/ticket-detail.php';
+    }
+
+    /**
+     * The ticket screen's AI assist script and what it needs.
+     *
+     * @param  array{enabled: true, features: array<string, bool>}  $ai
+     */
+    private static function enqueue_ai_assist(int $ticket_id, array $ai): void
+    {
+        wp_enqueue_script('escalated-ai-assist', ESCALATED_PLUGIN_URL.'assets/js/ai-assist.js', [], ESCALATED_VERSION, true);
+        wp_localize_script('escalated-ai-assist', 'escalatedAi', [
+            'restUrl' => esc_url_raw(rest_url('escalated/v1/agent/')),
+            'nonce' => wp_create_nonce('wp_rest'),
+            'ticketId' => $ticket_id,
+            'features' => $ai['features'],
+            'i18n' => [
+                'working' => __('Working...', 'escalated'),
+                'failed' => __('AI assist could not answer. Try again.', 'escalated'),
+                'replaceDraft' => __('Replace the text in the reply box with a suggested reply?', 'escalated'),
+                'emptyDraft' => __('Write something in the reply box first.', 'escalated'),
+                'languagePrompt' => __('Translate into which language?', 'escalated'),
+            ],
+        ]);
     }
 
     /**
