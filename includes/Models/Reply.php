@@ -46,6 +46,14 @@ class Reply
         $data['created_at'] = $now;
         $data['updated_at'] = $now;
 
+        // A reply made through the MCP server carries metadata.source.
+        $source = \Escalated\Support\ReplySource::take();
+        if ($source !== null) {
+            $metadata = $data['metadata'] ?? [];
+            $metadata = is_array($metadata) ? $metadata : json_decode((string) $metadata, true);
+            $data['metadata'] = wp_json_encode(array_merge(is_array($metadata) ? $metadata : [], ['source' => $source]));
+        }
+
         $result = $wpdb->insert($table, $data);
 
         return $result !== false ? $wpdb->insert_id : false;

@@ -4,7 +4,7 @@ namespace Escalated;
 
 class Activator
 {
-    public const SCHEMA_VERSION = 'ai-assist-1';
+    public const SCHEMA_VERSION = 'ai-assist-mcp-token-kind-1';
 
     /**
      * Run on plugin activation.
@@ -389,6 +389,7 @@ class Activator
             last_used_at DATETIME NULL,
             last_used_ip VARCHAR(45) NULL,
             expires_at DATETIME NULL,
+            kind VARCHAR(32) NULL,
             created_at DATETIME,
             updated_at DATETIME NULL,
             PRIMARY KEY  (id),

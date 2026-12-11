@@ -55,6 +55,14 @@ class Admin_Menu
         // admin connects a provider and turns it on.
         add_submenu_page('escalated', __('AI assist', 'escalated'), __('AI assist', 'escalated'), 'escalated_settings_view', Admin_Ai_Assist::PAGE, [new Admin_Ai_Assist, 'render']);
 
+        // The MCP server (docs/mcp.md): its admin settings, and, only while
+        // it is on, the page where agents connect their AI assistant.
+        $mcp = new Admin_Mcp;
+        add_submenu_page('escalated', __('MCP server', 'escalated'), __('MCP server', 'escalated'), 'escalated_settings_view', \Escalated\Support\McpSettings::SETTINGS_PAGE, [$mcp, 'render_settings']);
+        if (\Escalated\Support\McpSettings::enabled()) {
+            add_submenu_page('escalated', __('Connect an AI assistant', 'escalated'), __('AI assistants', 'escalated'), 'escalated_ticket_view', \Escalated\Support\McpSettings::CONNECT_PAGE, [$mcp, 'render_connect']);
+        }
+
         // Roles: only while roles & permissions is switched on
         // (docs/access-control.md). Its handlers answer 404 while it is off.
         $roles = new Admin_Roles;

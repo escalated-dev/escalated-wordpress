@@ -119,6 +119,10 @@ final class RoutePermissions
             ['*', '/admin/api-tokens/*', ['api_token.manage']],
             ['GET', '/admin/audit-logs', ['audit.view']],
 
+            // ---- MCP server (docs/mcp.md) -------------------------------------
+            // Each tool checks the permission it needs (McpTool::permissions_for).
+            ['*', '/mcp', []],
+
             // ---- AI assist (docs/ai-assist.md) ----------------------------------
             // Any agent who can see the ticket. The admin screen and usage log
             // read; everything else (including the outbound test and model
