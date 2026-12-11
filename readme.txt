@@ -107,6 +107,7 @@ Escalated sends nothing to an AI provider unless an administrator turns on AI as
 
 = Unreleased =
 * Added: AI assist for agents, off by default. Suggest reply, Summarize and Rewrite on the ticket screen with a provider you connect (OpenAI, Anthropic, OpenRouter, Gemini, Mistral, Groq, DeepSeek, xAI, Ollama, LM Studio or any OpenAI-compatible server). Settings, connections and a usage log under Escalated > AI assist. API keys are encrypted.
+* Fixed: internal notes are never emailed by the reply notification, so a follower who is not staff can no longer receive a note body. Public reply emails are unchanged.
 
 = 1.2.0 =
 * Added: public-ticket Contact model with email-based dedupe (Pattern B).
