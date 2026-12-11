@@ -97,6 +97,9 @@ Yes. Internal notes are visible only to agents and admins. They are never shown 
 
 == Changelog ==
 
+= Unreleased =
+* Fixed: internal notes are never emailed by the reply notification, so a follower who is not staff can no longer receive a note body. Public reply emails are unchanged.
+
 = 1.2.0 =
 * Added: public-ticket Contact model with email-based dedupe (Pattern B).
 * Added: public-ticket guest policy admin page (unassigned / guest_user / prompt_signup).
