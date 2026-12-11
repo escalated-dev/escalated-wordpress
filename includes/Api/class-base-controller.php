@@ -26,7 +26,8 @@ abstract class Base_Controller extends WP_REST_Controller
     /**
      * Why the last check_token_permission() call failed: 'ability' when the
      * token is valid but may not call the route, 'staff' when its owner is no
-     * longer an agent (both answered 403), otherwise 'token' (answered 401).
+     * longer an agent, 'mcp' when an MCP token is used off the MCP endpoint
+     * (all answered 403), otherwise 'token' (answered 401).
      *
      * @var string|null
      */
@@ -63,6 +64,16 @@ abstract class Base_Controller extends WP_REST_Controller
 
         // Check expiry.
         if (! empty($token_record->expires_at) && strtotime($token_record->expires_at) < time()) {
+            return null;
+        }
+
+        // A token made on the "Connect an AI assistant" page works only on
+        // the MCP endpoint (and may revoke itself through auth/logout), so
+        // the assistant holding it cannot go around the admin's MCP settings
+        // through the REST API.
+        if (ApiToken::is_mcp($token_record) && ! in_array((string) $request->get_route(), ['/'.$this->namespace.'/mcp', '/'.$this->namespace.'/auth/logout'], true)) {
+            $this->token_failure = 'mcp';
+
             return null;
         }
 
@@ -113,6 +124,10 @@ abstract class Base_Controller extends WP_REST_Controller
     {
         if ($this->token_failure === 'ability') {
             return $this->error('escalated_forbidden', __('Insufficient permissions.', 'escalated'), 403);
+        }
+
+        if ($this->token_failure === 'mcp') {
+            return $this->error('escalated_forbidden', __('This token only works with the MCP endpoint.', 'escalated'), 403);
         }
 
         if ($this->token_failure === 'staff') {

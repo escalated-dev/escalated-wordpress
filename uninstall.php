@@ -7,6 +7,8 @@ if (! defined('WP_UNINSTALL_PLUGIN')) {
 global $wpdb;
 
 $tables = [
+    'escalated_ai_requests',
+    'escalated_ai_connections',
     'escalated_holidays',
     'escalated_business_schedules',
     'escalated_webhook_deliveries',

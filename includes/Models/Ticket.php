@@ -209,6 +209,11 @@ class Ticket
             $values[] = $filters['status'];
         }
 
+        // Leave out snoozed tickets (the MCP list_tickets tool).
+        if (! empty($filters['exclude_snoozed'])) {
+            $where[] = "t.status <> 'snoozed'";
+        }
+
         // Priority filter.
         if (! empty($filters['priority'])) {
             $where[] = 't.priority = %s';

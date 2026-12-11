@@ -287,13 +287,14 @@ class NotificationService
             return;
         }
 
-        if (Setting::get_bool('notification_ticket_reply', true)) {
-            $this->safely('reply.created email', fn () => $this->notify_reply_created($reply, $ticket));
-        }
-
-        // Internal notes never leave the site.
+        // Internal notes never leave the site: no email, no webhook. Notes
+        // go out as note.created (without the body) from on_note_created().
         if (! empty($reply->is_internal_note)) {
             return;
+        }
+
+        if (Setting::get_bool('notification_ticket_reply', true)) {
+            $this->safely('reply.created email', fn () => $this->notify_reply_created($reply, $ticket));
         }
 
         $this->dispatch_webhook('reply.created', [
@@ -537,25 +538,23 @@ class NotificationService
      * Send notification emails when a reply is created on a ticket.
      *
      * Sends notifications to relevant users: the requester, the assigned agent,
-     * and any ticket followers. Internal notes do not trigger notifications
-     * to the requester.
+     * and any ticket followers. Internal notes are never emailed, to anyone,
+     * as escalated-laravel does: followers can be any user, not only staff.
      *
      * @param  object  $reply  The newly created reply object.
      * @param  object  $ticket  The ticket the reply belongs to.
      */
     public function notify_reply_created(object $reply, object $ticket): void
     {
+        if (! empty($reply->is_internal_note)) {
+            return;
+        }
         if (TicketAccess::enabled()) {
             $ticket = TicketAccess::without_restriction(static fn () => \Escalated\Models\Ticket::find((int) $ticket->id));
             if (! $ticket) {
                 return;
             }
         }
-        // Do not send external notifications for internal notes.
-        $is_internal = ! empty($reply->is_internal_note);
-
-        $site_name = get_bloginfo('name');
-        $admin_email = get_option('admin_email');
 
         $subject = sprintf(
             /* translators: 1: ticket reference, 2: ticket subject */
@@ -579,10 +578,6 @@ class NotificationService
             esc_html($author_name),
             esc_html($ticket->reference)
         )."\n\n";
-
-        if ($is_internal) {
-            $body .= __('[Internal Note]', 'escalated')."\n\n";
-        }
 
         $body .= wp_strip_all_tags($reply->body)."\n\n";
 
@@ -613,35 +608,22 @@ class NotificationService
 
         $recipients = [];
 
-        if ($is_internal) {
-            // Internal notes: notify only agents and admin, not the requester.
-            if (! empty($ticket->assigned_to) && (int) $ticket->assigned_to !== (int) $reply->author_id) {
-                $agent = get_userdata((int) $ticket->assigned_to);
-                if ($agent && ! empty($agent->user_email)) {
-                    $recipients[] = $agent->user_email;
-                }
+        // Notify the requester (if not the author).
+        if (! empty($ticket->requester_id) && (int) $ticket->requester_id !== (int) $reply->author_id) {
+            $requester = get_userdata((int) $ticket->requester_id);
+            if ($requester && ! empty($requester->user_email)) {
+                $recipients[] = $requester->user_email;
             }
+        } elseif (empty($ticket->requester_id) && ! empty($ticket->guest_email)) {
+            // Guest ticket: notify the guest email.
+            $recipients[] = $ticket->guest_email;
+        }
 
-            // Notify admin for internal notes.
-            $recipients[] = $admin_email;
-        } else {
-            // Public replies: notify the requester (if not the author).
-            if (! empty($ticket->requester_id) && (int) $ticket->requester_id !== (int) $reply->author_id) {
-                $requester = get_userdata((int) $ticket->requester_id);
-                if ($requester && ! empty($requester->user_email)) {
-                    $recipients[] = $requester->user_email;
-                }
-            } elseif (empty($ticket->requester_id) && ! empty($ticket->guest_email)) {
-                // Guest ticket: notify the guest email.
-                $recipients[] = $ticket->guest_email;
-            }
-
-            // Notify the assigned agent (if they are not the author).
-            if (! empty($ticket->assigned_to) && (int) $ticket->assigned_to !== (int) $reply->author_id) {
-                $agent = get_userdata((int) $ticket->assigned_to);
-                if ($agent && ! empty($agent->user_email)) {
-                    $recipients[] = $agent->user_email;
-                }
+        // Notify the assigned agent (if they are not the author).
+        if (! empty($ticket->assigned_to) && (int) $ticket->assigned_to !== (int) $reply->author_id) {
+            $agent = get_userdata((int) $ticket->assigned_to);
+            if ($agent && ! empty($agent->user_email)) {
+                $recipients[] = $agent->user_email;
             }
         }
 
@@ -650,10 +632,6 @@ class NotificationService
         foreach ($followers as $follower_id) {
             // Skip the reply author.
             if ((int) $follower_id === (int) $reply->author_id) {
-                continue;
-            }
-            // For internal notes, skip non-agents (the requester).
-            if ($is_internal && (int) $follower_id === (int) $ticket->requester_id) {
                 continue;
             }
             $follower = get_userdata((int) $follower_id);
@@ -673,7 +651,7 @@ class NotificationService
          * @param  object  $ticket  The ticket object.
          */
         $recipients = apply_filters('escalated_notify_reply_created_recipients', $recipients, $reply, $ticket);
-        $recipients = $this->authorized_recipients($recipients, $ticket, ! $is_internal);
+        $recipients = $this->authorized_recipients($recipients, $ticket, true);
 
         $headers = [
             'Content-Type: text/plain; charset=UTF-8',

@@ -124,13 +124,16 @@ class ApiToken
      * @param  int  $user_id
      * @param  string  $name  Human-readable token name.
      * @param  array  $abilities  Allowed abilities. Default ['*'] for all.
+     * @param  string|null  $kind  What made the token: null for the API tokens
+     *                             screen and sign-in, self::KIND_MCP for the
+     *                             "Connect an AI assistant" page.
      * @return array|false {
      *
      * @type string $token  The plain-text token (only available at creation time).
      * @type object $record The stored database record.
      *              } or false on failure.
      */
-    public static function create_token($user_id, $name, $abilities = ['*'])
+    public static function create_token($user_id, $name, $abilities = ['*'], $kind = null)
     {
         // Generate a random 64-character token.
         $plain_token = bin2hex(random_bytes(32));
@@ -138,12 +141,17 @@ class ApiToken
         // Store the SHA-256 hash.
         $token_hash = hash('sha256', $plain_token);
 
-        $id = static::create([
+        $data = [
             'user_id' => (int) $user_id,
             'name' => $name,
             'token' => $token_hash,
             'abilities' => $abilities,
-        ]);
+        ];
+        if ($kind !== null) {
+            $data['kind'] = (string) $kind;
+        }
+
+        $id = static::create($data);
 
         if ($id === false) {
             return false;
@@ -214,6 +222,18 @@ class ApiToken
         }
 
         return in_array($ability, $abilities, true);
+    }
+
+    /**
+     * The kind of the tokens the "Connect an AI assistant" page makes. They
+     * work only on the MCP endpoint (docs/mcp.md). Other tokens have no kind.
+     */
+    public const KIND_MCP = 'mcp';
+
+    /** Whether the token was made for an MCP client. */
+    public static function is_mcp($record): bool
+    {
+        return is_object($record) && isset($record->kind) && $record->kind === self::KIND_MCP;
     }
 
     /**
