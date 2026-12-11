@@ -148,6 +148,7 @@ Needs WordPress 6.0+ and PHP 8.1+. The [installation guide](docs/installation.md
 - [Embedding the widget](docs/embedding-the-widget.md) · [Embedding the admin](docs/embedding-admin.md)
 - [Scheduled tasks and database connection](docs/operations.md) · [Newsletters](docs/newsletters.md) · [Development](docs/development.md)
 - [Connect an AI assistant (MCP)](docs/mcp.md)
+- [AI assist](docs/ai-assist.md)
 
 Escalated is also available for [Laravel](https://github.com/escalated-dev/escalated-laravel), [Rails](https://github.com/escalated-dev/escalated-rails), [Django](https://github.com/escalated-dev/escalated-django), [NestJS](https://github.com/escalated-dev/escalated-nestjs), [AdonisJS](https://github.com/escalated-dev/escalated-adonis), [Symfony](https://github.com/escalated-dev/escalated-symfony), [Phoenix](https://github.com/escalated-dev/escalated-phoenix), [Go](https://github.com/escalated-dev/escalated-go), [.NET](https://github.com/escalated-dev/escalated-dotnet), [Spring](https://github.com/escalated-dev/escalated-spring) and [Filament](https://github.com/escalated-dev/escalated-filament). The UI for the other backends lives in [escalated](https://github.com/escalated-dev/escalated).
 

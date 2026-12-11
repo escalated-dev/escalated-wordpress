@@ -59,6 +59,8 @@ class Api_Bootstrap
             // The MCP server (docs/mcp.md). Always registered; it answers
             // 404 until an admin turns MCP on.
             new Mcp_Controller,
+            // AI assist (docs/ai-assist.md): every route answers 404 while it is off.
+            new Ai_Assist_Controller,
         ];
 
         // Optional public surfaces: registered only while switched on.

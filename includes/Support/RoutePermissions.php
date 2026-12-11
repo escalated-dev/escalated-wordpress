@@ -123,6 +123,17 @@ final class RoutePermissions
             // Each tool checks the permission it needs (McpTool::permissions_for).
             ['*', '/mcp', []],
 
+            // ---- AI assist (docs/ai-assist.md) ----------------------------------
+            // Any agent who can see the ticket. The admin screen and usage log
+            // read; everything else (including the outbound test and model
+            // list) manages.
+            ['POST', '/agent/tickets/*/ai/*', $view],
+            ['POST', '/agent/ai/rewrite', $view],
+            ['GET', '/admin/settings/ai', ['settings.view']],
+            ['GET', '/admin/settings/ai/usage', ['settings.view']],
+            ['*', '/admin/settings/ai', ['settings.manage']],
+            ['*', '/admin/settings/ai/**', ['settings.manage']],
+
             // ---- Newsletters (ADR 2026-05-19-newsletter-system) ------------------
             ['*', '/admin/newsletters', ['newsletters.manage']],
             ['*', '/admin/newsletters/**', ['newsletters.manage']],

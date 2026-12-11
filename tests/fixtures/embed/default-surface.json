@@ -110,6 +110,12 @@
         ],
         [
             "sub",
+            "AI assist",
+            "escalated_settings_view",
+            "escalated-ai-assist"
+        ],
+        [
+            "sub",
             "MCP server",
             "escalated_settings_view",
             "escalated-mcp"
@@ -147,6 +153,26 @@
             "DELETE",
             "PATCH",
             "PUT"
+        ],
+        "/escalated/v1/admin/settings/ai": [
+            "GET",
+            "POST"
+        ],
+        "/escalated/v1/admin/settings/ai/connections": [
+            "POST"
+        ],
+        "/escalated/v1/admin/settings/ai/connections/(?P<id>\\d+)": [
+            "DELETE",
+            "PUT"
+        ],
+        "/escalated/v1/admin/settings/ai/models": [
+            "POST"
+        ],
+        "/escalated/v1/admin/settings/ai/test": [
+            "POST"
+        ],
+        "/escalated/v1/admin/settings/ai/usage": [
+            "GET"
         ],
         "/escalated/v1/admin/skills": [
             "GET",
@@ -205,6 +231,15 @@
             "GET"
         ],
         "/escalated/v1/admin/workflows/reorder": [
+            "POST"
+        ],
+        "/escalated/v1/agent/ai/rewrite": [
+            "POST"
+        ],
+        "/escalated/v1/agent/tickets/(?P<id>\\d+)/ai/suggest-reply": [
+            "POST"
+        ],
+        "/escalated/v1/agent/tickets/(?P<id>\\d+)/ai/summarize": [
             "POST"
         ],
         "/escalated/v1/agents": [
@@ -456,6 +491,7 @@
         "activate_{plugin} @10 Escalated\\Activator::activate (1)",
         "admin_enqueue_scripts @10 Escalated\\Admin\\Admin_Menu::enqueue_assets (1)",
         "admin_init @1 Escalated\\Support\\TwoFactorGate::guard_admin (1)",
+        "admin_init @10 Escalated\\Admin\\Admin_Ai_Assist::handle_post (1)",
         "admin_init @10 Escalated\\Admin\\Admin_Api_Tokens::handle_actions (1)",
         "admin_init @10 Escalated\\Admin\\Admin_Automations::handle_actions (1)",
         "admin_init @10 Escalated\\Admin\\Admin_Business_Hours::handle_actions (1)",
@@ -556,6 +592,7 @@
         "rest_request_before_callbacks @0 Closure@includes/Services/TicketAccess.php (3)",
         "rest_request_before_callbacks @10 Escalated\\Api\\Mcp_Controller::keep_invalid_json (3)",
         "template_redirect @10 Escalated\\Frontend\\Newsletter_Public_Routes::handle (1)",
+        "tickets_page_escalated-ai-assist @10 Escalated\\Admin\\Admin_Ai_Assist::render (1)",
         "tickets_page_escalated-api-tokens @10 Escalated\\Admin\\Admin_Api_Tokens::render (1)",
         "tickets_page_escalated-automations @10 Escalated\\Admin\\Admin_Automations::render (1)",
         "tickets_page_escalated-business-hours @10 Escalated\\Admin\\Admin_Business_Hours::render (1)",

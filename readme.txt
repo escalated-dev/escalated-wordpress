@@ -90,6 +90,14 @@ Escalation rules run on a schedule and evaluate conditions against open tickets.
 
 Yes. Internal notes are visible only to agents and admins. They are never shown on the customer portal or to guest users.
 
+= Does Escalated use AI? =
+
+Only if you turn it on. AI assist (off by default) lets agents draft a reply, summarize a ticket and rewrite their own text with an AI provider you connect under **Escalated > AI assist**. Agents see the text before anything is sent. See the External services section below.
+
+== External services ==
+
+Escalated sends nothing to an AI provider unless an administrator turns on AI assist (off by default) and adds a connection under **Escalated > AI assist**. Then, when an agent clicks Suggest reply, Summarize or Rewrite, the ticket's subject, status, priority, department, requester name and conversation (or, for Rewrite, only the agent's draft) are sent to the provider the administrator chose, with the administrator's API key. Internal notes and the requester's email address are sent only if the administrator allows it. The administrator picks the provider, so its own terms of use and privacy policy apply: OpenAI, Anthropic, OpenRouter, Google Gemini, Mistral, Groq, DeepSeek, xAI, or any other OpenAI-compatible server the administrator enters, including servers on your own network (Ollama, LM Studio). Nothing is sent to Escalated.
+
 == Screenshots ==
 
 1. Admin dashboard with ticket stats overview.
@@ -103,6 +111,8 @@ Yes. Internal notes are visible only to agents and admins. They are never shown 
 
 = Unreleased =
 * Added: an MCP server, off by default. Agents connect their own AI assistant (Claude Code, Claude Desktop, Cursor, VS Code) under Escalated > AI assistants and it works tickets as them, with the same visibility and permissions. Admins turn it on and choose whether assistants may reply to customers or update tickets under Escalated > MCP server.
+* Added: AI assist for agents, off by default. Suggest reply, Summarize and Rewrite on the ticket screen with a provider you connect (OpenAI, Anthropic, OpenRouter, Gemini, Mistral, Groq, DeepSeek, xAI, Ollama, LM Studio or any OpenAI-compatible server). Settings, connections and a usage log under Escalated > AI assist. API keys are encrypted.
+* Fixed: internal notes are never emailed by the reply notification, so a follower who is not staff can no longer receive a note body. Public reply emails are unchanged.
 
 = 1.2.0 =
 * Added: public-ticket Contact model with email-based dedupe (Pattern B).

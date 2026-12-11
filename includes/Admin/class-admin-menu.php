@@ -51,6 +51,9 @@ class Admin_Menu
         add_submenu_page('escalated', __('Webhooks', 'escalated'), __('Webhooks', 'escalated'), 'escalated_webhook_manage', 'escalated-webhooks', [new Admin_Webhooks, 'render']);
         add_submenu_page('escalated', __('API Tokens', 'escalated'), __('API Tokens', 'escalated'), 'escalated_api_token_view', 'escalated-api-tokens', [new Admin_Api_Tokens, 'render']);
         add_submenu_page('escalated', __('Settings', 'escalated'), __('Settings', 'escalated'), 'escalated_settings_view', 'escalated-settings', [new Admin_Settings, 'render']);
+        // AI assist (docs/ai-assist.md): off by default; the page is where an
+        // admin connects a provider and turns it on.
+        add_submenu_page('escalated', __('AI assist', 'escalated'), __('AI assist', 'escalated'), 'escalated_settings_view', Admin_Ai_Assist::PAGE, [new Admin_Ai_Assist, 'render']);
 
         // The MCP server (docs/mcp.md): its admin settings, and, only while
         // it is on, the page where agents connect their AI assistant.
