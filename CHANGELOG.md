@@ -3,6 +3,14 @@
 All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
+### Added
+- AI assist for agents, off by default (docs/ai-assist.md). On the ticket screen: **Suggest reply** drafts a reply into the reply box, **Rewrite** improves, shortens, changes the tone of, proofreads or translates the agent's text, and **Summarize** shows a summary in the sidebar. Nothing is sent to the customer on its own. Admins connect a provider under **Escalated > AI assist**: `openai_compatible` (OpenAI, OpenRouter, Gemini, Mistral, Groq, DeepSeek, xAI, Azure OpenAI, Ollama, LM Studio) or `anthropic`, with Test connection, Fetch models and a usage log of the last 100 requests. Same setting keys, defaults, prompts and check order as escalated-laravel: `ai_enabled` (false), `ai_default_connection_id`, `ai_feature_suggest_reply` / `_summarize` / `_rewrite` (true), `ai_instructions`, `ai_include_internal_notes` (false), `ai_include_customer_email` (false), `ai_knowledge_base` (true), `ai_max_output_tokens` (800), `ai_temperature` (0.3), `ai_requests_per_minute` (10), `ai_log_content` (false), stored in the settings table with `ESCALATED_AI_*` constants or environment variables (and the `escalated_ai_config` filter) as the fallback.
+- REST routes for it under `escalated/v1` (WordPress login cookie and `wp_rest` nonce): `agent/tickets/{id}/ai/suggest-reply`, `agent/tickets/{id}/ai/summarize`, `agent/ai/rewrite`, and `admin/settings/ai` with `connections`, `test`, `models` and `usage`. They answer 404 while AI assist is off.
+- `Escalated\Support\SecretBox`: authenticated encryption at rest (libsodium secretbox, key from `wp_salt('auth')` per purpose) for AI API keys and logged AI content.
+
+### Upgrading
+- Two new tables, `{prefix}escalated_ai_connections` and `{prefix}escalated_ai_requests`, are created on upgrade (dbDelta). Nothing reads them and no request leaves the site while AI assist is off.
+
 ### Fixed
 - Internal notes are never emailed by the reply notification. If anything fired `escalated_reply_created` with an internal note, the note body was mailed to the site admin, the assigned agent and every follower but the requester, including followers who are not staff (any user can be added as a follower), and with ticket access off nothing filtered them out. Escalated's own note paths fire `escalated_internal_note_added` instead, which sends no email, so this only affected integrations firing the reply hook. Public reply emails are unchanged; escalated-laravel never emails internal notes either.
 
