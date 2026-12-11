@@ -2,10 +2,12 @@
 
 namespace Escalated\Admin;
 
+use Escalated\Mail\Email_Threading;
 use Escalated\Models\AuditLog;
 use Escalated\Models\Setting;
 use Escalated\Services\SecretMask;
 use Escalated\Services\WidgetOrigins;
+use Escalated\Support\InboundEmailSettings;
 
 class Admin_Settings
 {
@@ -27,6 +29,8 @@ class Admin_Settings
             $settings[$key] = SecretMask::mask(isset($settings[$key]) ? (string) $settings[$key] : null);
         }
         $message = isset($_GET['message']) ? sanitize_text_field(wp_unslash($_GET['message'])) : '';
+        $reply_by_email = InboundEmailSettings::all();
+        $reply_secret_set = Email_Threading::get_inbound_secret() !== '';
 
         include ESCALATED_PLUGIN_DIR.'templates/admin/settings.php';
     }
@@ -50,7 +54,14 @@ class Admin_Settings
 
         $errors = $this->persist(wp_unslash($_POST));
 
-        $message = isset($errors['widget_allowed_origins']) ? 'invalid_widget_origins' : 'saved';
+        $reply_errors = array_intersect_key($errors, array_flip(array_merge(InboundEmailSettings::LISTS, array_keys(InboundEmailSettings::REOPEN))));
+        if (isset($errors['widget_allowed_origins'])) {
+            $message = 'invalid_widget_origins';
+        } elseif ($reply_errors !== []) {
+            $message = 'invalid_reply_by_email';
+        } else {
+            $message = 'saved';
+        }
         $redirect = admin_url('admin.php?page=escalated-settings&message='.$message);
         wp_safe_redirect($redirect);
         exit;
@@ -141,7 +152,10 @@ class Admin_Settings
 
         $audit_keys = array_merge(
             array_keys($fields),
-            ['guest_policy_mode', 'guest_policy_user_id', 'guest_policy_signup_url_template']
+            ['guest_policy_mode', 'guest_policy_user_id', 'guest_policy_signup_url_template'],
+            array_keys(InboundEmailSettings::BOOLEANS),
+            InboundEmailSettings::LISTS,
+            array_keys(InboundEmailSettings::REOPEN)
         );
 
         // Snapshot the prior values so we can diff after saving.
@@ -209,6 +223,11 @@ class Admin_Settings
                 }
             }
         }
+
+        // Replies by email. Only the keys the form posts are saved (its
+        // checkboxes post a hidden 0 when unticked), so a partial payload
+        // never turns sender authentication or notices off by omission.
+        $errors = array_merge($errors, InboundEmailSettings::save($input));
 
         // Guest policy mode: reject unknown values, clear fields that don't apply.
         $mode = Setting::get('guest_policy_mode', 'unassigned');

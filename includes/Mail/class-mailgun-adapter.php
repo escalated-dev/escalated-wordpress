@@ -59,6 +59,7 @@ class Mailgun_Adapter
 
         // Parse headers from the message-headers JSON parameter.
         $headers = [];
+        $ordered_headers = [];
         $raw_headers = $request->get_param('message-headers');
         if (! empty($raw_headers)) {
             $decoded = is_string($raw_headers) ? json_decode($raw_headers, true) : $raw_headers;
@@ -66,10 +67,19 @@ class Mailgun_Adapter
                 foreach ($decoded as $header) {
                     if (is_array($header) && count($header) >= 2) {
                         $headers[$header[0]] = $header[1];
+                        if (is_scalar($header[0]) && is_scalar($header[1])) {
+                            $ordered_headers[] = [(string) $header[0], (string) $header[1]];
+                        }
                     }
                 }
             }
         }
+
+        // Sender authentication from the first Authentication-Results
+        // header in message-headers, which Mailgun sends in message order,
+        // top first. Only that one is read: it is the one the receiving
+        // server added, and later ones arrived with the message.
+        $authentication = Sender_Authentication::from_ordered_headers($ordered_headers);
 
         // Parse attachments from file params.
         $attachments = $this->parse_attachments($request);
@@ -86,6 +96,7 @@ class Mailgun_Adapter
             references: $references,
             headers: $headers,
             attachments: $attachments,
+            authentication: $authentication,
         );
     }
 

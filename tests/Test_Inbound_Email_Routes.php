@@ -88,6 +88,8 @@ class Test_Inbound_Email_Routes extends WP_UnitTestCase
     public function tear_down(): void
     {
         remove_filter('pre_http_request', [$this, 'serve_signing_certificate'], 10);
+        Setting::delete('agent_replies_enabled');
+        Setting::delete('agent_replies_trusted_authserv_ids');
 
         global $wp_rest_server;
         $wp_rest_server = null;
@@ -397,6 +399,101 @@ class Test_Inbound_Email_Routes extends WP_UnitTestCase
         $this->assertSame('reopened', Ticket::find((int) $ticket->id)->status);
     }
 
+    // =========================================================================
+    // Agent reply by email, end to end (docs/agent-email-replies.md)
+    // =========================================================================
+
+    public function test_agent_reply_through_mailgun_posts_as_the_agent_when_the_receiving_server_is_trusted(): void
+    {
+        [$ticket, $agent_id] = $this->agent_reply_setup();
+        Setting::set('agent_replies_trusted_authserv_ids', 'mx.support.example.org');
+
+        $response = $this->mailgun([
+            'from' => 'Dana Agent <dana@agents.example>',
+            'recipient' => Message_Id_Util::build_agent_reply_to((int) $ticket->id, $agent_id, self::REPLY_SECRET, self::DOMAIN),
+            'subject' => 'Re: Printer is on fire',
+            'body-plain' => "A new one ships Monday.\n\nOn Tue, Dec 9, 2026 at 10:15 AM Support <help@support.example.org> wrote:\n> ##- Reply above this line -##\n> old",
+            'message-headers' => wp_json_encode([
+                ['Authentication-Results', 'mx.support.example.org; dmarc=pass header.from=agents.example'],
+                ['Authentication-Results', 'attacker.test; dmarc=fail'],
+            ]),
+        ]);
+
+        $this->assertSame(200, $response->get_status(), wp_json_encode($response->get_data()));
+        $this->assertSame((int) $ticket->id, (int) $response->get_data()['ticket_id']);
+        $reply = Escalated::db()->get_row(Escalated::db()->prepare('SELECT * FROM '.Reply::table().' WHERE ticket_id = %d', $ticket->id));
+        $this->assertSame($agent_id, (int) $reply->author_id);
+        $this->assertStringContainsString('A new one ships Monday.', $reply->body);
+        $this->assertStringNotContainsString('old', $reply->body);
+    }
+
+    public function test_agent_reply_through_mailgun_is_rejected_until_a_receiving_server_is_trusted(): void
+    {
+        [$ticket, $agent_id] = $this->agent_reply_setup();
+        $tickets = $this->ticket_count();
+
+        $response = $this->mailgun([
+            'from' => 'dana@agents.example',
+            'recipient' => Message_Id_Util::build_agent_reply_to((int) $ticket->id, $agent_id, self::REPLY_SECRET, self::DOMAIN),
+            'message-headers' => wp_json_encode([['Authentication-Results', 'mx.support.example.org; dmarc=pass header.from=agents.example']]),
+        ]);
+
+        $this->assertSame(200, $response->get_status());
+        $this->assertNull($response->get_data()['ticket_id']);
+        $this->assertSame(0, $this->reply_count($ticket));
+        $this->assertSame($tickets, $this->ticket_count());
+        $this->assertSame('authentication_not_configured', Escalated::db()->get_var(
+            'SELECT error_message FROM '.Escalated::table('inbound_emails')." WHERE status = 'rejected' ORDER BY id DESC LIMIT 1"
+        ));
+    }
+
+    public function test_agent_reply_through_ses_uses_the_signed_receipt_verdicts(): void
+    {
+        [$ticket, $agent_id] = $this->agent_reply_setup();
+        $address = Message_Id_Util::build_agent_reply_to((int) $ticket->id, $agent_id, self::REPLY_SECRET, self::DOMAIN);
+        $mime = implode("\r\n", [
+            'From: Dana Agent <dana@agents.example>',
+            'To: '.$address,
+            'Subject: Re: Printer is on fire',
+            'Message-ID: <ses-agent-1@agents.example>',
+            'Content-Type: text/plain; charset=UTF-8',
+            '',
+            'Replaced the toner.',
+            '',
+        ]);
+        $message = [
+            'notificationType' => 'Received',
+            'mail' => [
+                'source' => 'dana@agents.example',
+                'destination' => [$address],
+                'messageId' => 'ses-agent-1',
+                'commonHeaders' => ['from' => ['Dana Agent <dana@agents.example>'], 'to' => [$address], 'subject' => 'Re: Printer is on fire', 'messageId' => '<ses-agent-1@agents.example>'],
+            ],
+            'receipt' => [
+                'spfVerdict' => ['status' => 'PASS'],
+                'dkimVerdict' => ['status' => 'PASS'],
+                'dmarcVerdict' => ['status' => 'PASS'],
+                'action' => ['type' => 'SNS', 'encoding' => 'UTF8', 'topicArn' => self::TOPIC_ARN],
+            ],
+            'content' => $mime,
+        ];
+
+        $response = $this->sns_post($this->sns_sign([
+            'Type' => 'Notification',
+            'MessageId' => wp_generate_uuid4(),
+            'TopicArn' => self::TOPIC_ARN,
+            'Subject' => 'Amazon SES Email Receipt Notification',
+            'Message' => wp_json_encode($message),
+            'Timestamp' => gmdate('Y-m-d\TH:i:s.000\Z'),
+            'SignatureVersion' => '1',
+            'SigningCertURL' => self::CERT_URL,
+        ]));
+
+        $this->assertSame(200, $response->get_status(), wp_json_encode($response->get_data()));
+        $this->assertSame((int) $ticket->id, (int) $response->get_data()['ticket_id']);
+        $this->assertSame(1, $this->reply_count($ticket));
+    }
+
     public function test_redelivered_email_opens_only_one_ticket(): void
     {
         $before = $this->ticket_count();
@@ -580,6 +677,19 @@ class Test_Inbound_Email_Routes extends WP_UnitTestCase
             'guest_name' => 'Jane Customer',
             'guest_email' => self::SENDER,
         ]);
+    }
+
+    /**
+     * Agent replies on, an agent and a guest ticket.
+     *
+     * @return array{0: object, 1: int}
+     */
+    private function agent_reply_setup(): array
+    {
+        Setting::set('agent_replies_enabled', '1');
+        $agent_id = $this->factory->user->create(['role' => 'escalated_agent', 'user_email' => 'dana@agents.example']);
+
+        return [$this->existing_ticket(), $agent_id];
     }
 
     /**

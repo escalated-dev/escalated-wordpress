@@ -221,20 +221,56 @@ class Test_Email_Threading extends WP_UnitTestCase
         $this->assertEmpty($args['headers']);
     }
 
-    public function test_context_resets_after_use(): void
+    public function test_context_lasts_for_every_recipient_until_the_hook_ends(): void
     {
         $threading = new Email_Threading;
         $ticket = $this->create_ticket();
 
         $threading->set_ticket_context($ticket);
-        $threading->add_threading_headers([
-            'to' => 'user@example.com',
-            'subject' => 'Test',
-            'message' => 'Body',
-            'headers' => [],
-        ]);
+        foreach (['first@example.com', 'second@example.com'] as $to) {
+            $args = $threading->add_threading_headers([
+                'to' => $to,
+                'subject' => 'Test',
+                'message' => 'Body',
+                'headers' => [],
+            ]);
+            $this->assertStringContainsString("ticket-{$ticket->id}@", implode("\n", $args['headers']), $to);
+        }
+
+        $threading->end_context();
 
         $this->assertNull(Email_Threading::get_current_ticket());
+    }
+
+    public function test_every_notification_recipient_gets_threading_headers(): void
+    {
+        $ticket = $this->create_ticket();
+        \Escalated\Models\Ticket::update((int) $ticket->id, ['assigned_to' => $this->agent_id]);
+        $other_agent = $this->factory->user->create(['role' => 'escalated_agent']);
+        reset_phpmailer_instance();
+
+        $reply = $this->ticket_service->reply((int) $ticket->id, $other_agent, 'Two recipients.');
+
+        // The requester and the assigned agent.
+        $sent = tests_retrieve_phpmailer_instance()->mock_sent;
+        $this->assertCount(2, $sent);
+        foreach ($sent as $mail) {
+            $this->assertStringContainsString("Message-ID: <ticket-{$ticket->id}-reply-{$reply->id}@", $mail['header']);
+            $this->assertStringContainsString("In-Reply-To: <ticket-{$ticket->id}@", $mail['header']);
+        }
+        $this->assertNull(Email_Threading::get_current_ticket(), 'The context ends with the hook.');
+    }
+
+    public function test_mail_sent_after_the_hook_gets_no_threading_headers(): void
+    {
+        $this->create_ticket();
+        reset_phpmailer_instance();
+
+        wp_mail('someone@example.com', 'Unrelated', 'Body');
+
+        $sent = tests_retrieve_phpmailer_instance()->mock_sent;
+        $this->assertCount(1, $sent);
+        $this->assertStringNotContainsString('Message-ID: <ticket-', $sent[0]['header']);
     }
 
     public function test_string_headers_are_preserved(): void

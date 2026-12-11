@@ -17,6 +17,7 @@ Configure opt-in department/account access and targeted SLAs using the
 - Customer-facing frontend ticket pages via shortcodes.
 - Guest ticket submission and secure guest ticket access.
 - Inbound email ingestion via Mailgun, Postmark, and Amazon SES webhooks.
+- Agent reply by email (off by default): staff answer a ticket, or add an internal note, by replying to its notification. See [Agent reply by email](agent-email-replies.md).
 - Outbound webhooks: several endpoints with their own events and secrets, a delivery log and retries ([guide](webhooks.md)).
 - Canned responses, macros, and tag management.
 - Bearer token REST API with per-token abilities and rate limiting.
