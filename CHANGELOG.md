@@ -19,6 +19,7 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 - Every recipient of a ticket notification now gets the threading headers (`Message-ID`, `In-Reply-To`, `References`, `Reply-To`). Only the first email of a notification had them, and the context could stay set and reach an unrelated email sent later in the same request.
 - Internal notes are never emailed by the reply notification. If anything fired `escalated_reply_created` with an internal note, the note body was mailed to the site admin, the assigned agent and every follower but the requester, including followers who are not staff (any user can be added as a follower), and with ticket access off nothing filtered them out. Escalated's own note paths fire `escalated_internal_note_added` instead, which sends no email, so this only affected integrations firing the reply hook. Public reply emails are unchanged; escalated-laravel never emails internal notes either.
+- A ticket opened by email from an address with no display name (`From: bob@example.com`) had an empty `requester_name` in the ticket API, so agents saw no requester name. It now falls back to the sender's email address, as it already did for a guest with no name at all.
 
 ### Upgrading
 - Agent reply by email needs no migration. With the new options at their defaults, inbound and outbound mail behave as before, apart from the threading fix above.
