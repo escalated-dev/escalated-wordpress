@@ -190,6 +190,10 @@ This plugin has no IMAP adapter.
   receiving mail server of your own in front that writes
   `Authentication-Results` and enter its authserv-id under **Trusted mail
   servers**, or keep the check on and take agent replies through SES.
+  List only an authserv-id that your own server writes, at the top, on every
+  message it accepts. If a message can reach the provider without passing
+  through that server, a sender can put a header with that authserv-id first
+  and it is trusted.
   Turning **Require sender authentication** off leaves the signed address and
   the `From` check as the only protection.
 
