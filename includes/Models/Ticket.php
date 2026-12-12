@@ -427,8 +427,12 @@ class Ticket
             }
         }
 
+        // A guest whose email had no display name has an empty guest_name;
+        // show their email instead of a blank name.
+        $guest_name = (string) ($ticket->guest_name ?? '') !== '' ? $ticket->guest_name : null;
+
         $ticket->requester_name = $requester_name
-            ?? ($ticket->guest_name ?? null)
+            ?? $guest_name
             ?? ($ticket->guest_email ?? null);
         $ticket->requester_email = $requester_email
             ?? ($ticket->guest_email ?? null);

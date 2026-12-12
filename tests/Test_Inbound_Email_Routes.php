@@ -141,6 +141,50 @@ class Test_Inbound_Email_Routes extends WP_UnitTestCase
         $this->assert_ticket_opened_by_sender($response, $before);
     }
 
+    // =========================================================================
+    // A sender with no display name
+    // =========================================================================
+
+    public function test_mailgun_email_from_a_bare_address_creates_a_ticket(): void
+    {
+        $before = $this->ticket_count();
+
+        $response = $this->mailgun(['from' => self::SENDER]);
+
+        $this->assert_ticket_opened_by_sender($response, $before);
+        $this->assert_requester_named_by_email();
+    }
+
+    public function test_mailgun_email_from_a_bracketed_address_creates_a_ticket(): void
+    {
+        $before = $this->ticket_count();
+
+        $response = $this->mailgun(['from' => '<'.self::SENDER.'>']);
+
+        $this->assert_ticket_opened_by_sender($response, $before);
+        $this->assert_requester_named_by_email();
+    }
+
+    public function test_postmark_email_with_an_empty_sender_name_creates_a_ticket(): void
+    {
+        $before = $this->ticket_count();
+
+        $response = $this->postmark(['FromName' => '', 'FromFull' => ['Email' => self::SENDER, 'Name' => '']]);
+
+        $this->assert_ticket_opened_by_sender($response, $before);
+        $this->assert_requester_named_by_email();
+    }
+
+    public function test_ses_email_from_a_bare_address_creates_a_ticket(): void
+    {
+        $before = $this->ticket_count();
+
+        $response = $this->ses(self::SENDER);
+
+        $this->assert_ticket_opened_by_sender($response, $before);
+        $this->assert_requester_named_by_email();
+    }
+
     public function test_ses_subscription_confirmation_creates_no_ticket(): void
     {
         $before = $this->ticket_count();
@@ -524,6 +568,17 @@ class Test_Inbound_Email_Routes extends WP_UnitTestCase
         $this->assertSame((int) $ticket->id, (int) $response->get_data()['ticket_id']);
     }
 
+    /**
+     * A sender with no display name is shown to agents by email address.
+     */
+    private function assert_requester_named_by_email(): void
+    {
+        $ticket = Ticket::enrich($this->latest_ticket());
+
+        $this->assertSame(self::SENDER, $ticket->requester_name);
+        $this->assertSame(self::SENDER, $ticket->requester_email);
+    }
+
     private function assert_reply_added(WP_REST_Response $response, object $ticket): void
     {
         $tickets = $this->ticket_count();
@@ -586,10 +641,10 @@ class Test_Inbound_Email_Routes extends WP_UnitTestCase
         return $this->server->dispatch($request);
     }
 
-    private function ses(): WP_REST_Response
+    private function ses(string $from = 'Jane Customer <'.self::SENDER.'>'): WP_REST_Response
     {
         $mime = implode("\r\n", [
-            'From: Jane Customer <'.self::SENDER.'>',
+            'From: '.$from,
             'To: help@'.self::DOMAIN,
             'Subject: Printer is on fire',
             'Message-ID: <ses-1@mail.customer.example>',
@@ -607,7 +662,7 @@ class Test_Inbound_Email_Routes extends WP_UnitTestCase
                 'destination' => ['help@'.self::DOMAIN],
                 'messageId' => 'o3vrnil0e2ic28trm7dfhrc2v0clambfsvlkqo81',
                 'commonHeaders' => [
-                    'from' => ['Jane Customer <'.self::SENDER.'>'],
+                    'from' => [$from],
                     'to' => ['help@'.self::DOMAIN],
                     'subject' => 'Printer is on fire',
                     'messageId' => '<ses-1@mail.customer.example>',
