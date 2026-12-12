@@ -231,7 +231,7 @@ class AiAssist
     /** Untrusted text cannot open or close the blocks that mark it as data. */
     public static function fence(string $text): string
     {
-        return preg_replace('/<(\/?)\s*(ticket|draft)\b/i', '[$1$2', $text) ?? $text;
+        return preg_replace('/<\s*(\/?)\s*(ticket|draft)\b/i', '[$1$2', $text) ?? $text;
     }
 
     private function rate_key(int $agent): string
