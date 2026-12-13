@@ -13,6 +13,8 @@ use Escalated\Models\AiConnection;
  */
 abstract class HttpDriver implements AiDriver
 {
+    private const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
+
     /** Headers the driver sends on every request, including authentication. */
     abstract protected function headers(AiConnection $connection): array;
 
@@ -28,6 +30,7 @@ abstract class HttpDriver implements AiDriver
             'method' => $method,
             'timeout' => $timeout,
             'redirection' => 0,
+            'limit_response_size' => self::MAX_RESPONSE_BYTES + 1,
             'headers' => ['Accept' => 'application/json', 'Content-Type' => 'application/json'] + $this->headers($connection),
         ];
         if ($method !== 'GET') {
@@ -45,7 +48,12 @@ abstract class HttpDriver implements AiDriver
             throw new AiProviderException($this->clean($connection, $message));
         }
 
-        return new ProviderResponse((int) wp_remote_retrieve_response_code($response), (string) wp_remote_retrieve_body($response));
+        $text = (string) wp_remote_retrieve_body($response);
+        if (strlen($text) > self::MAX_RESPONSE_BYTES) {
+            throw new AiProviderException('The provider response exceeded the size limit.');
+        }
+
+        return new ProviderResponse((int) wp_remote_retrieve_response_code($response), $text);
     }
 
     /** The provider's own error text, or a plain description of the status. */

@@ -392,6 +392,7 @@ class Test_Ai_Assist_Admin extends WP_UnitTestCase
 
         $last = end($this->sent);
         $this->assertSame('GET', $last['args']['method']);
+        $this->assertSame(8 * 1024 * 1024 + 1, $last['args']['limit_response_size'] ?? null);
         $this->assertStringStartsWith('https://api.anthropic.com/v1/models', $last['url']);
         $this->assertSame('sk-ant-x', $last['args']['headers']['x-api-key']);
         $this->assertSame('2023-06-01', $last['args']['headers']['anthropic-version']);
