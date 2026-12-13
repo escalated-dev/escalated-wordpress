@@ -552,7 +552,8 @@ class Ses_Adapter
             }
         }
 
-        return Sender_Authentication::from_ses_receipt($receipt, isset($mail['source']) ? (string) $mail['source'] : null, $dkim_signatures);
+        return Sender_Authentication::from_ses_receipt($receipt, isset($mail['source']) ? (string) $mail['source'] : null, $dkim_signatures)
+            ?? ['source' => Sender_Authentication::SOURCE_SES];
     }
 
     /**

@@ -220,6 +220,17 @@ class Test_Agent_Reply_Parts extends WP_UnitTestCase
         }
     }
 
+    public function test_missing_ses_verdicts_ignore_the_header_trust_list(): void
+    {
+        $message = ['mail' => ['source' => 'dana@example.com'], 'receipt' => []];
+        $request = new WP_REST_Request('POST', '/escalated/v1/inbound/ses');
+        $request->set_header('Content-Type', 'application/json');
+        $request->set_body(wp_json_encode(['Type' => 'Notification', 'Message' => wp_json_encode($message)]));
+        $parsed = (new Ses_Adapter)->parse_request($request);
+
+        $this->assertSame(Sender_Authentication::RESULT_NOT_CONFIGURED, Sender_Authentication::evaluate($parsed->authentication, 'example.com', ['mx.example.com']));
+    }
+
     public function test_reads_ses_verdicts_from_a_notification_and_ignores_headers_inside_the_message(): void
     {
         $message = wp_json_encode([

@@ -193,6 +193,11 @@ final class Sender_Authentication
      */
     public static function evaluate(?array $authentication, string $from_domain, array $trusted_authserv_ids = []): string
     {
+        if (($authentication['source'] ?? null) === self::SOURCE_SES
+            && ! isset($authentication['spf']) && ! isset($authentication['dkim']) && ! isset($authentication['dmarc'])) {
+            return self::RESULT_NOT_CONFIGURED;
+        }
+
         if (($authentication['source'] ?? null) !== self::SOURCE_SES) {
             if ($trusted_authserv_ids === []) {
                 return self::RESULT_NOT_CONFIGURED;

@@ -71,3 +71,6 @@ if ($admin_role) {
 remove_role('escalated_light_agent');
 
 delete_option('escalated_scheduler_heartbeat');
+delete_option('escalated_version');
+delete_option('escalated_schema_version');
+delete_option('escalated_email_inbound_secret');
