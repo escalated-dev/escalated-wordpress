@@ -1,0 +1,36 @@
+<?php
+
+// Run the uninstall entry point with an in-memory option store and no database.
+define('WP_UNINSTALL_PLUGIN', true);
+
+$options = array_fill_keys([
+    'escalated_version',
+    'escalated_schema_version',
+    'escalated_scheduler_heartbeat',
+    'escalated_email_inbound_secret',
+    'host_option',
+], true);
+
+function delete_option($name)
+{
+    global $options;
+    unset($options[$name]);
+}
+
+function remove_role($name) {}
+
+function get_role($name)
+{
+    return null;
+}
+
+$wpdb = new class
+{
+    public $prefix = 'example_';
+
+    public function query($sql) {}
+};
+
+require dirname(__DIR__, 2).'/uninstall.php';
+
+echo json_encode(array_keys($options));
