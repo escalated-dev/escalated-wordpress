@@ -4,7 +4,7 @@ Tags: helpdesk, support, tickets, customer support, SLA, ticketing system
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 1.6.14
+Stable tag: 1.6.15
 License: MIT
 License URI: https://opensource.org/licenses/MIT
 
@@ -113,7 +113,7 @@ Escalated sends nothing to an AI provider unless an administrator turns on AI as
 
 == Changelog ==
 
-= Unreleased =
+= 1.6.15 =
 * Added: agent reply by email, off by default. Staff answer a ticket by replying to its notification; `#note` makes the reply an internal note. Settings under Escalated > Settings > Replies by email.
 * Added: settings for whether an emailed reply reopens a resolved or closed ticket, and for cutting the quoted history from a requester's emailed reply. The defaults keep today's behaviour.
 * Added: an MCP server, off by default. Agents connect their own AI assistant (Claude Code, Claude Desktop, Cursor, VS Code) under Escalated > AI assistants and it works tickets as them, with the same visibility and permissions. Admins turn it on and choose whether assistants may reply to customers or update tickets under Escalated > MCP server.

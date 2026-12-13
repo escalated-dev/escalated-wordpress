@@ -3,6 +3,16 @@
 All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
+
+## [1.6.15] - 2026-12-12
+
+AI assist (`ai_enabled`), the MCP server (`mcp_enabled`) and agent replies by email (`agent_replies_enabled`) are off by default. Enable each separately in the admin settings.
+
+The plugin upgrade uses dbDelta to create the AI connection and request tables and add the nullable API token kind. WordPress provides these screens in wp-admin.
+
+The plugin verifies SES notifications' SNS signatures. Staff API access checks the owner's current WordPress capabilities, and MCP tokens cannot download attachments. Internal notes are excluded from follower mail. The mention parser does not send notifications.
+
+WordPress uses its native notification settings. The shared Vue ports' `notify_agents_by_email` and `notify_requesters_by_email` switches and Laravel's new workflow `send_notification` mail delivery are separate integrations.
 ### Added
 - Agent reply by email (off by default). While on, staff notifications carry a Reply-To signed for that person (`reply+{ticket}.a{user}.{mac}@domain`); replying from their mailbox posts the answer on the ticket as them, or an internal note when the reply starts with `#note`. Rejected replies are kept with a reason, fire `escalated_agent_email_reply_rejected`, and send the agent a notice (at most three an hour). Sender authentication uses SES receipt verdicts, or an `Authentication-Results` header from a mail server listed as trusted. Settings under **Escalated > Settings > Replies by email**. See docs/agent-email-replies.md.
 - `reopen_on_requester_reply` (default `always`, as before) and `reopen_on_agent_reply` (default `never`) decide whether an emailed reply reopens a resolved or closed ticket; `strip_quoted_requester_replies` (default off) cuts the quoted history from a requester's emailed reply.
