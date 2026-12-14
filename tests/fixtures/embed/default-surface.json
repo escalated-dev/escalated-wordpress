@@ -116,6 +116,12 @@
         ],
         [
             "sub",
+            "Browser extensions",
+            "escalated_ticket_view",
+            "escalated-browser-extensions"
+        ],
+        [
+            "sub",
             "MCP server",
             "escalated_settings_view",
             "escalated-mcp"
@@ -248,6 +254,9 @@
         "/escalated/v1/attachments/(?P<id>\\d+)/download": [
             "GET"
         ],
+        "/escalated/v1/auth/exchange": [
+            "POST"
+        ],
         "/escalated/v1/auth/login": [
             "POST"
         ],
@@ -266,6 +275,9 @@
             "POST"
         ],
         "/escalated/v1/auth/register": [
+            "POST"
+        ],
+        "/escalated/v1/auth/revoke": [
             "POST"
         ],
         "/escalated/v1/auth/validate": [
@@ -334,6 +346,9 @@
             "DELETE",
             "GET",
             "POST"
+        ],
+        "/escalated/v1/meta": [
+            "GET"
         ],
         "/escalated/v1/mobile/guest/lookup": [
             "POST"
@@ -513,6 +528,9 @@
         "admin_init @5 Escalated\\Admin\\Admin_Two_Factor::handle_actions (1)",
         "admin_menu @10 Escalated\\Admin\\Admin_Menu::add_menus (1)",
         "admin_notices @10 Escalated\\Support\\SchedulerHealth::admin_notice (1)",
+        "admin_post_escalated_connect_extension @10 Escalated\\Support\\BrowserExtensions::connect (1)",
+        "admin_post_escalated_disconnect_extension @10 Escalated\\Support\\BrowserExtensions::disconnect (1)",
+        "admin_post_nopriv_escalated_connect_extension @10 Escalated\\Support\\BrowserExtensions::connect (1)",
         "cron_schedules @10 Escalated\\Activator::add_cron_schedules (1)",
         "deactivate_{plugin} @10 Escalated\\Deactivator::deactivate (1)",
         "escalated_auto_close @10 Escalated\\Cron\\Auto_Close::run (1)",
@@ -597,6 +615,7 @@
         "tickets_page_escalated-ai-assist @10 Escalated\\Admin\\Admin_Ai_Assist::render (1)",
         "tickets_page_escalated-api-tokens @10 Escalated\\Admin\\Admin_Api_Tokens::render (1)",
         "tickets_page_escalated-automations @10 Escalated\\Admin\\Admin_Automations::render (1)",
+        "tickets_page_escalated-browser-extensions @10 Escalated\\Support\\BrowserExtensions::connections (1)",
         "tickets_page_escalated-business-hours @10 Escalated\\Admin\\Admin_Business_Hours::render (1)",
         "tickets_page_escalated-canned-responses @10 Escalated\\Admin\\Admin_Canned_Responses::render (1)",
         "tickets_page_escalated-departments @10 Escalated\\Admin\\Admin_Departments::render (1)",

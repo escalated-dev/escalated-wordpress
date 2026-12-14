@@ -30,6 +30,7 @@ final class RoutePermissions
     public const PUBLIC_ROUTES = [
         '',
         '/auth/**',
+        '/meta',
         '/widget',
         '/widget/**',
         '/guest/**',

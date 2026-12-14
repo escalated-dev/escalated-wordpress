@@ -57,6 +57,8 @@ class Admin_Menu
 
         // The MCP server (docs/mcp.md): its admin settings, and, only while
         // it is on, the page where agents connect their AI assistant.
+        add_submenu_page('escalated', __('Browser extensions', 'escalated'), __('Browser extensions', 'escalated'), 'escalated_ticket_view', 'escalated-browser-extensions', [\Escalated\Support\BrowserExtensions::class, 'connections']);
+
         $mcp = new Admin_Mcp;
         add_submenu_page('escalated', __('MCP server', 'escalated'), __('MCP server', 'escalated'), 'escalated_settings_view', \Escalated\Support\McpSettings::SETTINGS_PAGE, [$mcp, 'render_settings']);
         if (\Escalated\Support\McpSettings::enabled()) {
