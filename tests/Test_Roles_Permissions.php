@@ -292,12 +292,17 @@ class Test_Roles_Permissions extends WP_UnitTestCase
         $this->assertSame(['ticket.view'], AccessEnforcer::permissions($user));
     }
 
-    public function test_with_the_switch_off_the_same_requests_pass_the_gates_alone(): void
+    public function test_with_the_switch_off_host_ticket_checks_apply_and_admin_routes_keep_their_gates(): void
     {
         $ticket = $this->ticket();
         $token = $this->token_for($this->user_with(['ticket.view']));
         foreach ($this->gated_requests($ticket) as $what => [$method, $route, $params]) {
-            $this->assertLessThan(400, $this->call($token, $method, $route, $params)->get_status(), $what.' with the switch off');
+            $status = $this->call($token, $method, $route, $params)->get_status();
+            if ($what === 'agent ticket action') {
+                $this->assertSame(403, $status, 'The ticket screen requires the reply capability to change priority.');
+            } else {
+                $this->assertLessThan(400, $status, $what.' with the switch off');
+            }
         }
     }
 

@@ -193,8 +193,12 @@ implement the same contract.
 
 ### Tools
 
-`tools/list` shows the tools the settings allow and, while roles &
-permissions is on, that the agent has the permissions for.
+`tools/list` shows the tools allowed by both settings and the agent's
+capabilities. Each call checks every requested action before making a change.
+With roles and permissions off, MCP and staff REST follow the WordPress ticket
+screen. Changing priority or status requires `escalated_reply_create`, while
+assignment requires `escalated_ticket_assign`. With roles enabled, the table
+below lists the permissions required for each action.
 
 | Tool | Arguments | Result | Needs |
 |---|---|---|---|

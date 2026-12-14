@@ -6,8 +6,8 @@ use Escalated\Services\TicketAccess;
 use WP_Error;
 
 /**
- * Requires each staff REST route's permission (RoutePermissions) while roles
- * & permissions is on, and does nothing while it is off.
+ * Require the same WordPress capabilities as the ticket screen. When roles
+ * & permissions is on, enforce the full staff route permission map.
  *
  * It runs on `rest_dispatch_request`, after the route's own permission
  * callback (the token check or the screen's capability), so those still
@@ -28,11 +28,15 @@ final class AccessEnforcer
      */
     public static function check($result, \WP_REST_Request $request, string $route, array $handler)
     {
-        if ($result !== null || ! AccessFeatures::roles_permissions() || ! str_starts_with($route, '/escalated/v1')) {
+        if ($result !== null || ! str_starts_with($route, '/escalated/v1')) {
             return $result;
         }
 
         $path = RoutePermissions::normalize($route);
+        $roles = AccessFeatures::roles_permissions();
+        if (! $roles && $path !== '/tickets' && ! str_starts_with($path, '/tickets/')) {
+            return $result;
+        }
         if (RoutePermissions::is_public($path)) {
             return $result;
         }
@@ -48,7 +52,8 @@ final class AccessEnforcer
         }
 
         foreach ($required as $slug) {
-            if (! user_can($user, RoutePermissions::cap($slug))) {
+            $capability = $roles ? $slug : self::host_permission($slug);
+            if (! user_can($user, RoutePermissions::cap($capability))) {
                 /* translators: %s: permission slug */
                 return self::forbidden(sprintf(__('You do not have the required permission: %s', 'escalated'), $slug));
             }
@@ -104,6 +109,35 @@ final class AccessEnforcer
         }
 
         return $slugs;
+    }
+
+    /**
+     * The host ticket screen uses the reply capability for status, priority,
+     * department and tag changes. Assignment and notes have their own checks.
+     */
+    private static function host_permission(string $slug): string
+    {
+        return match ($slug) {
+            'ticket.edit', 'ticket.close' => 'reply.create',
+            default => $slug,
+        };
+    }
+
+    /** @return list<string> */
+    public static function tool_permissions(int $user): array
+    {
+        if (AccessFeatures::roles_permissions()) {
+            return self::permissions($user);
+        }
+
+        $granted = [];
+        foreach (RoleCatalog::slugs() as $slug) {
+            if ($user > 0 && user_can($user, RoutePermissions::cap(self::host_permission($slug)))) {
+                $granted[] = $slug;
+            }
+        }
+
+        return $granted;
     }
 
     private static function forbidden(string $message): WP_Error
