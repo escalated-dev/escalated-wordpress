@@ -14,6 +14,7 @@
 use Escalated\Admin\Admin_Menu;
 use Escalated\Admin\Admin_Roles;
 use Escalated\Admin\Admin_Tickets;
+use Escalated\Models\Ticket;
 use Escalated\Admin\Admin_Users;
 use Escalated\Models\Setting;
 use Escalated\Support\AccessEnforcer;
@@ -298,6 +299,19 @@ class Test_Roles_Permissions extends WP_UnitTestCase
         foreach ($this->gated_requests($ticket) as $what => [$method, $route, $params]) {
             $this->assertLessThan(400, $this->call($token, $method, $route, $params)->get_status(), $what.' with the switch off');
         }
+    }
+
+    public function test_staff_rest_respects_host_ticket_capabilities_when_roles_are_off(): void
+    {
+        $ticket = $this->ticket();
+        $light = $this->factory->user->create(['role' => 'escalated_light_agent']);
+        $token = $this->token_for($light);
+        $route = 'tickets/'.$ticket->reference;
+
+        $this->assertSame(403, $this->call($token, 'POST', $route.'/assign', ['agent_id' => $light])->get_status());
+        $this->assertEmpty(Ticket::find($ticket->id)->assigned_to);
+        $this->assertLessThan(400, $this->call($token, 'POST', $route.'/priority', ['priority' => 'low'])->get_status());
+        $this->assertLessThan(400, $this->call($token, 'POST', $route.'/note', ['body' => 'Checked the logs'])->get_status());
     }
 
     public function test_light_agent_can_view_and_note_but_not_assign_reprioritise_close_or_delete(): void

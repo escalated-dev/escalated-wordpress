@@ -76,6 +76,23 @@ class Test_Mcp_Tools extends Mcp_Test_Case
         $this->assertTrue($get['annotations']['readOnlyHint']);
     }
 
+    public function test_host_assignment_capability_applies_to_mcp_when_roles_are_off(): void
+    {
+        $ticket = $this->ticket(['priority' => 'low']);
+        (new WP_User($this->agent))->set_role('escalated_light_agent');
+        $result = $this->tool('update_ticket', [
+            'reference' => $ticket->reference,
+            'priority' => 'high',
+            'assign_to_me' => true,
+        ]);
+
+        $this->assertTrue($result['isError']);
+        $this->assertStringContainsString('ticket.assign', $result['content'][0]['text']);
+        $this->assertEmpty(Ticket::find($ticket->id)->assigned_to);
+        $this->assertSame('low', Ticket::find($ticket->id)->priority);
+        $this->assertFalse($this->tool('update_ticket', ['reference' => $ticket->reference, 'priority' => 'high'])['isError']);
+    }
+
     public function test_hides_the_tools_an_agent_lacks_the_permission_for_while_roles_and_permissions_is_on(): void
     {
         $this->only_permissions(['ticket.view']);
