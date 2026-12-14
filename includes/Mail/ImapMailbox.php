@@ -34,13 +34,13 @@ class ImapMailbox
         $connection = @imap_open($folder, $user, Setting::get('inbound_email_password'), 0, 1);
         try {
             if (! $connection) {
-                do_action('escalated_imap_error', 'connection');
+                do_action('escalated_imap_error', 'connection', null);
 
                 return;
             }
             $status = imap_status($connection, $folder, SA_UIDVALIDITY);
             if (empty($status->uidvalidity)) {
-                do_action('escalated_imap_error', 'mailbox');
+                do_action('escalated_imap_error', 'mailbox', null);
 
                 return;
             }
