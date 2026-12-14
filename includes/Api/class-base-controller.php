@@ -27,7 +27,7 @@ abstract class Base_Controller extends WP_REST_Controller
      * Why the last check_token_permission() call failed: 'ability' when the
      * token is valid but may not call the route, 'staff' when its owner is no
      * longer an agent, 'mcp' when an MCP token is used off the MCP endpoint
-     * (all answered 403), otherwise 'token' (answered 401).
+     * (all answered 403), 'limit' (429) or 'token' (401).
      *
      * @var string|null
      */
@@ -103,6 +103,17 @@ abstract class Base_Controller extends WP_REST_Controller
         // Rate limiting, once per request: handlers that re-check the token
         // after the permission callback do not count again.
         if (TicketAccess::token_user($request) === null && ! $this->check_rate_limit($token_record->token)) {
+            $this->token_failure = 'limit';
+            add_filter('rest_post_dispatch', static function ($response, $server, $current) use ($request) {
+                if ($current === $request && $response->get_status() === 429) {
+                    $response->header('Retry-After', (string) MINUTE_IN_SECONDS);
+                    $response->header('X-RateLimit-Limit', (string) Setting::get('api_rate_limit', 60));
+                    $response->header('X-RateLimit-Remaining', '0');
+                }
+
+                return $response;
+            }, 10, 3);
+
             return null;
         }
 
@@ -118,10 +129,14 @@ abstract class Base_Controller extends WP_REST_Controller
 
     /**
      * The error for a failed check_token_permission(): 403 when the token is
-     * valid but lacks the ability, 401 otherwise.
+     * valid but lacks the ability, 429 for the request limit, 401 otherwise.
      */
     protected function token_error(): WP_Error
     {
+        if ($this->token_failure === 'limit') {
+            return $this->error('escalated_rate_limited', __('Too many requests.', 'escalated'), 429);
+        }
+
         if ($this->token_failure === 'ability') {
             return $this->error('escalated_forbidden', __('Insufficient permissions.', 'escalated'), 403);
         }

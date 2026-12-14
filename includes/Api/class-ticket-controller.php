@@ -196,7 +196,7 @@ class Ticket_Controller extends Base_Controller
                             'sanitize_callback' => 'sanitize_text_field',
                         ],
                         'status' => [
-                            'required' => true,
+                            'required' => false,
                             'type' => 'string',
                             'sanitize_callback' => 'sanitize_text_field',
                         ],
@@ -400,7 +400,14 @@ class Ticket_Controller extends Base_Controller
             return $this->error('escalated_unauthorized', __('Unauthorized.', 'escalated'), 401);
         }
 
-        $filters = [];
+        $filters = ['open' => $request->get_param('open') === '1'];
+        if ($request->has_param('updated_since')) {
+            $since = $request->get_param('updated_since');
+            if (! is_string($since) || ! preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/D', $since) || rest_parse_date($since) === false) {
+                return $this->invalid('updated_since');
+            }
+            $filters['updated_since'] = (new \DateTimeImmutable($since))->setTimezone(wp_timezone())->format('Y-m-d H:i:s');
+        }
 
         if ($request->has_param('status')) {
             $status = sanitize_text_field($request->get_param('status'));
@@ -468,7 +475,10 @@ class Ticket_Controller extends Base_Controller
         }
 
         if ($request->has_param('per_page')) {
-            $filters['per_page'] = min(absint($request->get_param('per_page')), 100);
+            $filters['per_page'] = (int) $request->get_param('per_page');
+            if ($filters['per_page'] < 1 || $filters['per_page'] > 100) {
+                return $this->invalid('per_page');
+            }
         }
 
         if ($request->has_param('page')) {
@@ -482,8 +492,17 @@ class Ticket_Controller extends Base_Controller
         }
         $result = Ticket::all($filters);
 
+        $items = Ticket::enrich_many($result['items']);
+
         return $this->success([
-            'items' => Ticket::enrich_many($result['items']),
+            'data' => array_map([$this, 'summary'], $items),
+            'meta' => [
+                'total' => (int) $result['total'],
+                'per_page' => (int) $result['per_page'],
+                'current_page' => (int) $result['current_page'],
+                'last_page' => max(1, (int) ceil($result['total'] / max(1, $result['per_page']))),
+            ],
+            'items' => $items,
             'total' => $result['total'],
             'per_page' => $result['per_page'],
             'current_page' => $result['current_page'],
@@ -569,6 +588,7 @@ class Ticket_Controller extends Base_Controller
 
         return $this->success([
             'message' => __('Ticket created successfully.', 'escalated'),
+            'data' => $this->detail(Ticket::enrich($ticket), $user_id, Tag::for_ticket($ticket_id), []),
             'ticket' => Ticket::enrich($ticket),
         ], 201);
     }
@@ -660,6 +680,7 @@ class Ticket_Controller extends Base_Controller
         $enriched->custom_actions = $this->custom_actions_for($enriched, $user_id);
 
         return $this->success([
+            'data' => $this->detail($enriched, $user_id, $tags, $replies),
             'ticket' => $enriched,
             'requester' => $requester,
             'assigned' => $assigned,
@@ -760,7 +781,7 @@ class Ticket_Controller extends Base_Controller
             'body' => $reply->body,
             'is_internal_note' => (bool) $reply->is_internal_note,
             'author' => ['id' => $user_id, 'name' => $author ? $author->display_name : ''],
-            'created_at' => $reply->created_at,
+            'created_at' => self::iso($reply->created_at),
         ];
     }
 
@@ -783,23 +804,13 @@ class Ticket_Controller extends Base_Controller
             return $ticket;
         }
 
-        $new_status = sanitize_text_field($request->get_param('status'));
-
-        if (! array_key_exists($new_status, Enums::ticket_statuses())) {
-            return $this->error('escalated_invalid_status', __('Invalid status value.', 'escalated'), 422);
+        $new_status = sanitize_text_field((string) $request->get_param('status'));
+        if ($new_status === $ticket->status) {
+            return $this->success(['message' => 'Status updated.', 'status' => $new_status, 'ticket' => Ticket::enrich($ticket)]);
         }
 
-        if (! Enums::can_transition($ticket->status, $new_status)) {
-            return $this->error(
-                'escalated_invalid_transition',
-                sprintf(
-                    /* translators: 1: current status, 2: requested status */
-                    __('Cannot transition from "%1$s" to "%2$s".', 'escalated'),
-                    $ticket->status,
-                    $new_status
-                ),
-                422
-            );
+        if (! array_key_exists($new_status, Enums::ticket_statuses()) || ! Enums::can_transition($ticket->status, $new_status)) {
+            return $this->invalid('status');
         }
 
         // The ticket screen's path: timestamps, activity log and the status
@@ -807,7 +818,7 @@ class Ticket_Controller extends Base_Controller
         $updated_ticket = (new TicketService)->change_status((int) $ticket->id, $new_status, $user_id);
 
         return $this->success([
-            'message' => __('Status updated successfully.', 'escalated'),
+            'message' => 'Status updated.',
             'status' => $new_status,
             'ticket' => Ticket::enrich($updated_ticket),
         ]);
@@ -842,7 +853,7 @@ class Ticket_Controller extends Base_Controller
         $updated_ticket = (new TicketService)->change_priority((int) $ticket->id, $new_priority, $user_id);
 
         return $this->success([
-            'message' => __('Priority updated successfully.', 'escalated'),
+            'message' => 'Priority updated.',
             'priority' => $new_priority,
             'ticket' => Ticket::enrich($updated_ticket),
         ]);
@@ -872,13 +883,13 @@ class Ticket_Controller extends Base_Controller
         // Validate agent exists.
         $agent = get_userdata($agent_id);
         if (! $agent) {
-            return $this->error('escalated_invalid_agent', __('Agent not found.', 'escalated'), 404);
+            return $this->invalid('agent_id');
         }
 
         // Verify user has an agent or admin role.
         $valid_roles = array_intersect($agent->roles, ['escalated_agent', 'escalated_admin', 'administrator']);
         if (empty($valid_roles)) {
-            return $this->error('escalated_invalid_agent_role', __('User is not an agent.', 'escalated'), 422);
+            return $this->invalid('agent_id');
         }
 
         try {
@@ -890,7 +901,7 @@ class Ticket_Controller extends Base_Controller
         $updated_ticket = Ticket::find($ticket->id);
 
         return $this->success([
-            'message' => __('Ticket assigned successfully.', 'escalated'),
+            'message' => 'Ticket assigned.',
             'ticket' => Ticket::enrich($updated_ticket),
         ]);
     }
@@ -1063,16 +1074,34 @@ class Ticket_Controller extends Base_Controller
             return $this->error('escalated_missing_macro', __('Macro ID is required.', 'escalated'), 422);
         }
 
-        $result = MacroService::apply($ticket->id, $macro_id, $user_id);
-
-        if (is_wp_error($result)) {
-            return $result;
+        $macro = \Escalated\Models\Macro::find($macro_id);
+        if (! $macro || (! $macro->is_shared && (int) $macro->created_by !== $user_id)) {
+            return $this->error('escalated_not_found', __('Macro not found.', 'escalated'), 404);
         }
 
-        $updated_ticket = Ticket::find($ticket->id);
+        $grants = \Escalated\Support\AccessEnforcer::tool_permissions($user_id);
+        foreach (json_decode($macro->actions, true) ?: [] as $action) {
+            if (($action['type'] ?? '') === 'assign_to') {
+                $target = absint($action['value'] ?? 0);
+                if (! \Escalated\Services\TicketAccess::is_staff($target) || ! \Escalated\Services\TicketAccess::can_receive((int) $ticket->id, $target)) {
+                    return $this->invalid('agent_id');
+                }
+            }
+            $needed = match ($action['type'] ?? '') {
+                'note' => 'reply.create_internal',
+                'reply' => 'reply.create',
+                'assign_to' => 'ticket.assign',
+                'change_status' => in_array($action['value'] ?? '', \Escalated\Support\RoutePermissions::CLOSING_STATUSES, true) ? 'ticket.close' : 'ticket.edit',
+                default => 'ticket.edit',
+            };
+            if (! in_array($needed, $grants, true)) {
+                return $this->error('escalated_forbidden', __('Permission denied.', 'escalated'), 403);
+            }
+        }
+        $updated_ticket = (new MacroService)->apply($macro, (int) $ticket->id, $user_id);
 
         return $this->success([
-            'message' => __('Macro applied successfully.', 'escalated'),
+            'message' => 'Applied '.$macro->name.'.',
             'ticket' => Ticket::enrich($updated_ticket),
         ]);
     }
@@ -1362,6 +1391,94 @@ class Ticket_Controller extends Base_Controller
                 'type' => 'array',
                 'items' => ['type' => 'integer'],
             ],
+        ];
+    }
+
+    private function invalid(string $field): WP_REST_Response
+    {
+        $message = __('Invalid value.', 'escalated');
+
+        return new WP_REST_Response(['message' => $message, 'errors' => [$field => [$message]]], 422);
+    }
+
+    private static function iso($date): ?string
+    {
+        return empty($date) || str_starts_with($date, '0000-00-00') ? null : get_gmt_from_date($date, 'c');
+    }
+
+    private function summary(object $ticket): array
+    {
+        global $wpdb;
+        $department = empty($ticket->department_id) ? null : \Escalated\Models\Department::find($ticket->department_id);
+        $agent = empty($ticket->assigned_to) ? null : get_userdata($ticket->assigned_to);
+        $replies = \Escalated\Escalated::table('replies');
+        $last = $wpdb->get_var($wpdb->prepare(
+            "SELECT MAX(created_at) FROM {$replies} WHERE ticket_id = %d AND deleted_at IS NULL AND type = 'reply'
+            AND is_internal_note = 0 AND COALESCE(author_id, 0) = %d", $ticket->id, (int) $ticket->requester_id
+        ));
+
+        return [
+            'id' => (int) $ticket->id,
+            'reference' => $ticket->reference,
+            'subject' => $ticket->subject,
+            'ticket_type' => $ticket->ticket_type ?: 'question',
+            'status' => $ticket->status,
+            'status_label' => Enums::ticket_statuses()[$ticket->status]['label'] ?? $ticket->status,
+            'priority' => $ticket->priority,
+            'priority_label' => Enums::ticket_priorities()[$ticket->priority]['label'] ?? $ticket->priority,
+            'requester' => [
+                'id' => $ticket->requester_id ? (int) $ticket->requester_id : null,
+                'kind' => $ticket->requester_id ? 'user' : 'guest',
+                'name' => $ticket->requester_name,
+                'email' => $ticket->requester_email,
+            ],
+            'assignee' => $agent ? ['id' => $agent->ID, 'name' => $agent->display_name] : null,
+            'department' => $department ? ['id' => (int) $department->id, 'name' => $department->name] : null,
+            'sla_breached' => ! empty($ticket->sla_first_response_breached) || ! empty($ticket->sla_resolution_breached),
+            'last_customer_reply_at' => self::iso($last),
+            'last_reply_at' => self::iso($ticket->last_reply_at),
+            'created_at' => self::iso($ticket->created_at),
+            'updated_at' => self::iso($ticket->updated_at),
+        ];
+    }
+
+    private function detail(object $ticket, int $user, array $tags, array $replies): array
+    {
+        global $wpdb;
+        $table = \Escalated\Escalated::table('ticket_followers');
+        $followers = $wpdb->get_col($wpdb->prepare("SELECT user_id FROM {$table} WHERE ticket_id = %d", $ticket->id));
+        $metadata = json_decode((string) $ticket->metadata);
+
+        return $this->summary($ticket) + [
+            'description' => (string) $ticket->description,
+            'channel' => $ticket->channel ?: 'web',
+            'metadata' => $metadata,
+            'external_reference' => $metadata->external_reference ?? null,
+            'tags' => array_map(static fn ($tag) => ['id' => (int) $tag->id, 'name' => $tag->name, 'color' => $tag->color], $tags),
+            'sla' => [
+                'first_response_due_at' => self::iso($ticket->first_response_due_at),
+                'first_response_at' => self::iso($ticket->first_response_at),
+                'first_response_breached' => (bool) $ticket->sla_first_response_breached,
+                'resolution_due_at' => self::iso($ticket->resolution_due_at),
+                'resolution_breached' => (bool) $ticket->sla_resolution_breached,
+            ],
+            'is_following' => in_array($user, array_map('intval', $followers), true),
+            'followers_count' => count($followers),
+            'custom_actions' => $ticket->custom_actions ?? $this->custom_actions_for($ticket, $user),
+            'resolved_at' => self::iso($ticket->resolved_at),
+            'closed_at' => self::iso($ticket->closed_at),
+            'replies' => array_map(static function ($reply) {
+                $author = $reply->author ?? null;
+
+                return [
+                    'id' => (int) $reply->id,
+                    'body' => $reply->body,
+                    'is_internal_note' => (bool) $reply->is_internal_note,
+                    'is_pinned' => (bool) $reply->is_pinned,
+                    'author' => $author ? ['id' => $author['id'], 'name' => $author['display_name']] : null,
+                    'created_at' => self::iso($reply->created_at),
+                ];
+            }, $replies),
         ];
     }
 }

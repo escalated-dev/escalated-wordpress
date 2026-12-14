@@ -52,6 +52,7 @@ class MacroService
                     }
                     break;
 
+                case 'priority':
                 case 'change_priority':
                     if (! empty($value)) {
                         $ticket_service->change_priority($ticket_id, sanitize_text_field($value), $causer_id);

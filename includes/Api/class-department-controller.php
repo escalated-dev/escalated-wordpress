@@ -72,6 +72,7 @@ class Department_Controller extends Base_Controller
         }
 
         return $this->success([
+            'data' => $result,
             'departments' => $result,
         ]);
     }

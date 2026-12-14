@@ -85,10 +85,23 @@ class Auth_Controller extends Base_Controller
             return $this->error('escalated_user_not_found', __('User associated with this token no longer exists.', 'escalated'), 404);
         }
 
-        return $this->success([
+        $token = $this->request_token($request);
+        $response = $this->success([
             'valid' => true,
-            'user' => $this->user_payload($user),
+            'user' => $this->user_payload($user) + ['name' => $user->display_name],
+            'abilities' => json_decode($token->abilities, true),
+            'is_agent' => \Escalated\Services\TicketAccess::is_staff($user_id),
+            'is_admin' => \Escalated\Services\TicketAccess::is_admin($user_id),
+            'token_name' => $token->name ?? null,
+            'expires_at' => empty($token->expires_at) ? null : get_gmt_from_date($token->expires_at, 'c'),
         ]);
+        $limit = (int) \Escalated\Models\Setting::get('api_rate_limit', 60);
+        $count = (int) get_transient('escalated_rate_'.substr($token->token, 0, 16));
+        $response->header('X-RateLimit-Limit', (string) $limit);
+        $response->header('X-RateLimit-Remaining', (string) max(0, $limit - $count));
+        $response->header('Cache-Control', 'no-store');
+
+        return $response;
     }
 
     /**

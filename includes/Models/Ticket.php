@@ -203,6 +203,14 @@ class Ticket
             ]);
         }
 
+        if (! empty($filters['open'])) {
+            $where[] = "t.status NOT IN ('resolved', 'closed')";
+        }
+        if (! empty($filters['updated_since'])) {
+            $where[] = 't.updated_at >= %s';
+            $values[] = $filters['updated_since'];
+        }
+
         // Status filter.
         if (! empty($filters['status'])) {
             $where[] = 't.status = %s';
@@ -304,7 +312,7 @@ class Ticket
         $total = (int) $wpdb->get_var($count_sql);
 
         // Fetch items.
-        $sql = "SELECT t.* FROM {$table} AS t{$join} WHERE {$where_clause}{$group_by} ORDER BY t.{$sort_by} {$sort_dir} LIMIT %d OFFSET %d";
+        $sql = "SELECT t.* FROM {$table} AS t{$join} WHERE {$where_clause}{$group_by} ORDER BY t.{$sort_by} {$sort_dir}, t.id {$sort_dir} LIMIT %d OFFSET %d";
         $query_values = array_merge($values, [$per_page, $offset]);
         $items = $wpdb->get_results($wpdb->prepare($sql, $query_values));
 

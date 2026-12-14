@@ -86,6 +86,7 @@ class Agent_Controller extends Base_Controller
             if (! isset($agents_map[$user->ID])) {
                 $agents_map[$user->ID] = [
                     'id' => $user->ID,
+                    'name' => $user->display_name,
                     'display_name' => $user->display_name,
                     'email' => $user->user_email,
                     'roles' => $user->roles,
@@ -120,6 +121,7 @@ class Agent_Controller extends Base_Controller
         });
 
         return $this->success([
+            'data' => $agents,
             'agents' => $agents,
         ]);
     }
