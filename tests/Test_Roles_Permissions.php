@@ -16,6 +16,7 @@ use Escalated\Admin\Admin_Roles;
 use Escalated\Admin\Admin_Tickets;
 use Escalated\Admin\Admin_Users;
 use Escalated\Models\Setting;
+use Escalated\Models\Ticket;
 use Escalated\Support\AccessEnforcer;
 use Escalated\Support\AccessFeatures;
 use Escalated\Support\RoleCatalog;
@@ -291,13 +292,32 @@ class Test_Roles_Permissions extends WP_UnitTestCase
         $this->assertSame(['ticket.view'], AccessEnforcer::permissions($user));
     }
 
-    public function test_with_the_switch_off_the_same_requests_pass_the_gates_alone(): void
+    public function test_with_the_switch_off_host_ticket_checks_apply_and_admin_routes_keep_their_gates(): void
     {
         $ticket = $this->ticket();
         $token = $this->token_for($this->user_with(['ticket.view']));
         foreach ($this->gated_requests($ticket) as $what => [$method, $route, $params]) {
-            $this->assertLessThan(400, $this->call($token, $method, $route, $params)->get_status(), $what.' with the switch off');
+            $status = $this->call($token, $method, $route, $params)->get_status();
+            if ($what === 'agent ticket action') {
+                $this->assertSame(403, $status, 'The ticket screen requires the reply capability to change priority.');
+            } else {
+                $this->assertLessThan(400, $status, $what.' with the switch off');
+            }
         }
+    }
+
+    public function test_staff_rest_respects_host_ticket_capabilities_when_roles_are_off(): void
+    {
+        $ticket = $this->ticket();
+        $light = $this->factory->user->create(['role' => 'escalated_light_agent']);
+        $token = $this->token_for($light);
+        $route = 'tickets/'.$ticket->reference;
+
+        $target = $this->factory->user->create(['role' => 'escalated_agent']);
+        $this->assertSame(403, $this->call($token, 'POST', $route.'/assign', ['agent_id' => $target])->get_status());
+        $this->assertEmpty(Ticket::find($ticket->id)->assigned_to);
+        $this->assertLessThan(400, $this->call($token, 'POST', $route.'/priority', ['priority' => 'low'])->get_status());
+        $this->assertLessThan(400, $this->call($token, 'POST', $route.'/note', ['body' => 'Checked the logs'])->get_status());
     }
 
     public function test_light_agent_can_view_and_note_but_not_assign_reprioritise_close_or_delete(): void

@@ -10,7 +10,6 @@ use Escalated\Mcp\Tools\ReplyToCustomer;
 use Escalated\Mcp\Tools\SearchKnowledgeBase;
 use Escalated\Mcp\Tools\UpdateTicket;
 use Escalated\Support\AccessEnforcer;
-use Escalated\Support\AccessFeatures;
 
 /**
  * The MCP methods (protocol revisions 2025-06-18 and 2025-03-26): initialize,
@@ -164,8 +163,7 @@ class McpServer
 
     /**
      * The tools this agent is offered: the admin settings decide which exist,
-     * and while roles & permissions is on the agent's permissions decide
-     * which they see.
+     * and the agent's capabilities decide which they see.
      *
      * @return list<McpTool>
      */
@@ -196,9 +194,9 @@ class McpServer
         return null;
     }
 
-    /** @return list<string>|null null while roles & permissions is off */
+    /** @return list<string> */
     protected function granted_permissions(int $user): ?array
     {
-        return AccessFeatures::roles_permissions() ? AccessEnforcer::permissions($user) : null;
+        return AccessEnforcer::tool_permissions($user);
     }
 }
