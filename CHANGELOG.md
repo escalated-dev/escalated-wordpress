@@ -4,6 +4,29 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.6.16] - 2026-12-14
+
+### Added
+
+- Connect a browser extension through agent consent, a single-use PKCE code and a revocable token.
+- Check staff API requests, mail retries, MCP and admin pages against the shared compatibility suite in CI.
+
+### Fixed
+
+- Keep the opening message visible in MCP ticket conversations with more than 100 replies and notes.
+- Reserve staff reply addresses even when email replies are disabled. A rejected reply cannot open a new customer ticket.
+- Apply host staff permissions to REST and MCP actions when built-in roles are off.
+- Limit AI provider responses to 8 MiB.
+- Validate every macro assignment before applying the first action. Return HTTP 429 with retry information when an API token reaches its request limit. Uninstall removes the plugin version, schema version and inbound secret options.
+
+### Upgrading
+
+- The plugin upgrades the schema automatically with dbDelta, including the extension consent codes and token metadata. The admin pages run in WordPress.
+- To poll a support mailbox, install the PHP IMAP extension and enable IMAP polling in the inbound email settings.
+- AI assist (`ai_enabled`), the MCP server (`mcp_enabled`) and agent replies by email (`agent_replies_enabled`) remain off by default. Enable each separately in admin settings.
+- The plugin verifies SES notifications' SNS signatures. Staff API access checks the owner's current WordPress capabilities, and MCP tokens cannot download attachments. Internal notes are excluded from follower mail. The mention parser does not send notifications.
+- WordPress uses its native notification settings. The shared Vue ports' `notify_agents_by_email` and `notify_requesters_by_email` switches and Laravel's new workflow `send_notification` mail delivery are separate integrations.
+
 ## [1.6.15] - 2026-12-12
 
 AI assist (`ai_enabled`), the MCP server (`mcp_enabled`) and agent replies by email (`agent_replies_enabled`) are off by default. Enable each separately in the admin settings.
