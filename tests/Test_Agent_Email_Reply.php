@@ -441,25 +441,27 @@ class Test_Agent_Email_Reply extends WP_UnitTestCase
         $this->assertSame(0, count($this->all_notices()));
     }
 
-    public function test_takes_todays_path_for_an_agent_address_while_the_feature_is_off(): void
+    public function test_reserves_agent_addresses_while_the_feature_is_off(): void
     {
         Setting::set('agent_replies_enabled', '0');
 
         $inbound = $this->process($this->agent_email($this->agent_address()));
 
-        // Exactly as before this feature: an unrecognised address opens a ticket.
-        $this->assertSame('processed', $inbound->status);
-        $this->assertSame(2, $this->ticket_count());
+        $this->assertSame('rejected', $inbound->status);
+        $this->assertSame(InboundEmailService::REJECT_INVALID_ADDRESS, $inbound->error_message);
+        $this->assertSame(1, $this->ticket_count());
         $this->assertSame(0, $this->reply_count());
     }
 
-    public function test_takes_todays_path_without_an_inbound_secret(): void
+    public function test_reserves_agent_addresses_without_an_inbound_secret(): void
     {
         delete_option('escalated_email_inbound_secret');
 
         $inbound = $this->process($this->agent_email($this->agent_address()));
 
-        $this->assertSame('processed', $inbound->status);
+        $this->assertSame('rejected', $inbound->status);
+        $this->assertSame(InboundEmailService::REJECT_INVALID_ADDRESS, $inbound->error_message);
+        $this->assertSame(1, $this->ticket_count());
         $this->assertSame(0, $this->reply_count());
     }
 
@@ -467,8 +469,8 @@ class Test_Agent_Email_Reply extends WP_UnitTestCase
     {
         Setting::delete('agent_replies_enabled');
         add_filter('escalated_inbound_email_config', static fn ($value, $key) => $key === 'agent_replies_enabled' ? false : $value, 10, 2);
-        $this->assertSame('processed', $this->process($this->agent_email($this->agent_address()))->status);
-        $this->assertSame(0, $this->reply_count(), 'Configuration off: today\'s path.');
+        $this->assertSame('rejected', $this->process($this->agent_email($this->agent_address()))->status);
+        $this->assertSame(0, $this->reply_count());
 
         Setting::set('agent_replies_enabled', '1');
 
