@@ -4,7 +4,7 @@ Tags: helpdesk, support, tickets, customer support, SLA, ticketing system
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 1.6.15
+Stable tag: 1.6.16
 License: MIT
 License URI: https://opensource.org/licenses/MIT
 
@@ -112,6 +112,12 @@ Escalated sends nothing to an AI provider unless an administrator turns on AI as
 6. Customer portal ticket view with reply form.
 
 == Changelog ==
+
+= 1.6.16 =
+* Connect browser extensions through staff approval and a revocable token.
+* Poll a dedicated IMAP mailbox when enabled. Install the PHP IMAP extension first.
+* Align staff API responses and enforce permissions before changing tickets.
+* Keep the original ticket message in long MCP conversations and reserve staff email reply addresses.
 
 = 1.6.15 =
 * Added: agent reply by email, off by default. Staff answer a ticket by replying to its notification; `#note` makes the reply an internal note. Settings under Escalated > Settings > Replies by email.
