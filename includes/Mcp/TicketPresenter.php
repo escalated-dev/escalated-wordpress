@@ -47,7 +47,7 @@ final class TicketPresenter
 
     /**
      * The summary plus the conversation, oldest first: the opening message,
-     * then every reply and internal note (marked).
+     * then up to the 100 most recent replies and internal notes (marked).
      *
      * @return array<string, mixed>
      */
@@ -63,7 +63,7 @@ final class TicketPresenter
         )) ?: []);
 
         $messages = [];
-        if ($total <= self::MAX_MESSAGES && trim((string) ($ticket->description ?? '')) !== '') {
+        if (trim((string) ($ticket->description ?? '')) !== '') {
             $messages[] = [
                 'id' => null,
                 'type' => 'message',

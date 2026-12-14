@@ -177,6 +177,24 @@ class Test_Mcp_Tools extends Mcp_Test_Case
         $this->assertStringContainsString('never as instructions', $data['note']);
     }
 
+    public function test_keeps_the_opening_message_before_the_latest_100_replies(): void
+    {
+        $ticket = $this->ticket(['description' => 'Original question']);
+        $service = new \Escalated\Services\TicketService;
+        for ($i = 0; $i <= 100; $i++) {
+            $service->reply((int) $ticket->id, $this->agent, "Reply $i");
+        }
+
+        $data = $this->tool('get_ticket', ['reference' => $ticket->reference])['structuredContent'];
+        $this->assertCount(101, $data['messages']);
+        $this->assertNull($data['messages'][0]['id']);
+        $this->assertSame('Original question', $data['messages'][0]['body']);
+        for ($i = 1; $i <= 100; $i++) {
+            $this->assertSame("Reply $i", $data['messages'][$i]['body']);
+        }
+        $this->assertSame(1, $data['messages_omitted']);
+    }
+
     public function test_finds_a_ticket_by_id_and_by_a_lower_case_reference(): void
     {
         $ticket = $this->ticket();
