@@ -1408,7 +1408,7 @@ class Ticket_Controller extends Base_Controller
 
     private function summary(object $ticket): array
     {
-        global $wpdb;
+        $wpdb = \Escalated\Escalated::db();
         $department = empty($ticket->department_id) ? null : \Escalated\Models\Department::find($ticket->department_id);
         $agent = empty($ticket->assigned_to) ? null : get_userdata($ticket->assigned_to);
         $replies = \Escalated\Escalated::table('replies');
@@ -1444,7 +1444,7 @@ class Ticket_Controller extends Base_Controller
 
     private function detail(object $ticket, int $user, array $tags, array $replies): array
     {
-        global $wpdb;
+        $wpdb = \Escalated\Escalated::db();
         $table = \Escalated\Escalated::table('ticket_followers');
         $followers = $wpdb->get_col($wpdb->prepare("SELECT user_id FROM {$table} WHERE ticket_id = %d", $ticket->id));
         $metadata = json_decode((string) $ticket->metadata);
