@@ -74,7 +74,7 @@ class Extension_Controller extends Base_Controller
     {
         $info = [
             'api_version' => '1.0', 'backend' => 'wordpress',
-            'features' => ['tickets.create', 'auth.exchange', 'auth.revoke'],
+            'features' => ['tickets.create', 'tickets.updated_since', 'tickets.open_filter', 'tickets.last_customer_reply_at', 'tickets.macro', 'macros', 'canned_responses', 'auth.exchange', 'auth.revoke'],
             'connect_url' => BrowserExtensions::url(),
             'web_url_template' => admin_url('admin.php?page=escalated&action=view&reference={reference}'),
         ];

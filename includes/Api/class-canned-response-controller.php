@@ -108,6 +108,7 @@ class Canned_Response_Controller extends Base_Controller
         }
 
         return $this->success([
+            'data' => $result,
             'canned_responses' => $result,
         ]);
     }

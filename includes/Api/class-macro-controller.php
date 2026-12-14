@@ -95,6 +95,7 @@ class Macro_Controller extends Base_Controller
                 'actions' => $actions,
                 'is_shared' => (bool) $macro->is_shared,
                 'created_by' => (int) $macro->created_by,
+                'order' => (int) $macro->sort_order,
                 'sort_order' => (int) $macro->sort_order,
                 'created_at' => $macro->created_at,
                 'updated_at' => $macro->updated_at,
@@ -102,6 +103,22 @@ class Macro_Controller extends Base_Controller
         }
 
         return $this->success([
+            'data' => array_map(static function ($macro) {
+                $macro['actions'] = array_map(static function ($action) {
+                    $action['type'] = match ($action['type']) {
+                        'change_priority' => 'priority',
+                        'change_status' => 'status',
+                        'assign_to' => 'assign',
+                        'add_tags', 'remove_tags' => 'tags',
+                        'change_department' => 'department',
+                        default => $action['type'],
+                    };
+
+                    return $action;
+                }, $macro['actions']);
+
+                return $macro;
+            }, $result),
             'macros' => $result,
         ]);
     }

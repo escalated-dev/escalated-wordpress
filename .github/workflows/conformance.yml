@@ -1,0 +1,81 @@
+name: staff-api-conformance
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  conformance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: wordpress_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=3
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.2"
+          extensions: mysqli, mbstring, intl, imap
+          coverage: none
+      - run: composer install --no-progress --prefer-dist
+      - name: Install the shared HTTP suite
+        run: |
+          git clone https://github.com/escalated-dev/escalated-developer-context.git "$RUNNER_TEMP/ctx"
+          git -C "$RUNNER_TEMP/ctx" checkout e78d776c044fbcaa6b841a7d5851edc0de90dcdb
+          npm ci --prefix "$RUNNER_TEMP/ctx/conformance"
+      - name: Exercise WordPress REST and signed-in admin pages
+        run: |
+          set -euo pipefail
+          site="$RUNNER_TEMP/wordpress"
+          wpcli="$RUNNER_TEMP/wp-cli.phar"
+          curl --fail --location --retry 3 -o "$wpcli" https://github.com/wp-cli/wp-cli/releases/download/v3.0.1/wp-cli-3.0.1.phar
+          echo "9fa301a5a49818abc77f5a0c70656978487cefc53150c1abc3ac2562d733a161  $wpcli" | sha256sum -c -
+          mkdir "$site"
+          cd "$site"
+          wp() { php "$wpcli" "$@"; }
+          wp core download --version=7.2
+          wp core verify-checksums --version=7.2
+          wp config create --dbname=wordpress_test --dbhost=127.0.0.1 --dbuser=root --dbpass=root --skip-salts
+          wp config set DISABLE_WP_CRON true --raw
+          wp config set WP_HTTP_BLOCK_EXTERNAL true --raw
+          wp core install --url=http://127.0.0.1:8778 --title=Contracts --admin_user=staff_admin --admin_password="$(openssl rand -hex 32)" --admin_email=admin@example.test --skip-email
+          ln -s "$GITHUB_WORKSPACE" wp-content/plugins/escalated-wordpress
+          wp plugin activate escalated-wordpress
+          wp rewrite structure '/%postname%/'
+          checks="$GITHUB_WORKSPACE/tests/fixtures/conformance"
+          fixture="$(wp eval-file "$checks/seed.php" | tail -1)"
+          jq -e 'has("TOKEN") and has("WEB_SESSION")' <<< "$fixture" >/dev/null
+          while IFS= read -r key; do
+            value="$(jq -r --arg key "$key" '.[$key]' <<< "$fixture")"
+            if [[ "$key" == *TOKEN || "$key" == CONNECT_CODE* || "$key" == WEB_SESSION ]]; then echo "::add-mask::$value"; fi
+            export "ESCALATED_CONFORMANCE_$key=$value"
+          done < <(jq -r 'keys[]' <<< "$fixture")
+          php -S 127.0.0.1:8778 "$checks/router.php" >"$RUNNER_TEMP/site.log" 2>&1 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:8778/wp-json/ >/dev/null
+          node "$checks/admin.mjs"
+          cd "$RUNNER_TEMP/ctx/conformance"
+          npm test
+          npm run test:mail
+          npm run test:mcp
