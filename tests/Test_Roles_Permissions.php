@@ -14,9 +14,9 @@
 use Escalated\Admin\Admin_Menu;
 use Escalated\Admin\Admin_Roles;
 use Escalated\Admin\Admin_Tickets;
-use Escalated\Models\Ticket;
 use Escalated\Admin\Admin_Users;
 use Escalated\Models\Setting;
+use Escalated\Models\Ticket;
 use Escalated\Support\AccessEnforcer;
 use Escalated\Support\AccessFeatures;
 use Escalated\Support\RoleCatalog;
@@ -308,7 +308,8 @@ class Test_Roles_Permissions extends WP_UnitTestCase
         $token = $this->token_for($light);
         $route = 'tickets/'.$ticket->reference;
 
-        $this->assertSame(403, $this->call($token, 'POST', $route.'/assign', ['agent_id' => $light])->get_status());
+        $target = $this->factory->user->create(['role' => 'escalated_agent']);
+        $this->assertSame(403, $this->call($token, 'POST', $route.'/assign', ['agent_id' => $target])->get_status());
         $this->assertEmpty(Ticket::find($ticket->id)->assigned_to);
         $this->assertLessThan(400, $this->call($token, 'POST', $route.'/priority', ['priority' => 'low'])->get_status());
         $this->assertLessThan(400, $this->call($token, 'POST', $route.'/note', ['body' => 'Checked the logs'])->get_status());
