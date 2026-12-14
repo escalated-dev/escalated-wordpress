@@ -62,7 +62,7 @@ jobs:
           ln -s "$GITHUB_WORKSPACE" wp-content/plugins/escalated-wordpress
           wp plugin activate escalated-wordpress
           wp rewrite structure '/%postname%/'
-          checks="$GITHUB_WORKSPACE/tests/conformance"
+          checks="$GITHUB_WORKSPACE/tests/fixtures/conformance"
           fixture="$(wp eval-file "$checks/seed.php" | tail -1)"
           jq -e 'has("TOKEN") and has("WEB_SESSION")' <<< "$fixture" >/dev/null
           while IFS= read -r key; do
