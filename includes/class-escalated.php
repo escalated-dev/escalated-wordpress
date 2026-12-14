@@ -57,6 +57,9 @@ class Escalated
         (new Cron\Chat_Cleanup)->register();
         (new Cron\Deferred_Workflow_Jobs_Check)->register();
         (new Cron\Newsletter_Dispatch)->register();
+        if (wp_next_scheduled(Cron\ImapPoll::HOOK)) {
+            add_action(Cron\ImapPoll::HOOK, [new Cron\ImapPoll, 'run']);
+        }
         (new Frontend\Newsletter_Public_Routes)->register();
 
         Cli\AutomationCommand::register();

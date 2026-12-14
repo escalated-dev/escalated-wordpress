@@ -2,7 +2,9 @@
 
 namespace Escalated\Admin;
 
+use Escalated\Cron\ImapPoll;
 use Escalated\Mail\Email_Threading;
+use Escalated\Mail\ImapMailbox;
 use Escalated\Models\AuditLog;
 use Escalated\Models\Setting;
 use Escalated\Services\SecretMask;
@@ -55,7 +57,9 @@ class Admin_Settings
         $errors = $this->persist(wp_unslash($_POST));
 
         $reply_errors = array_intersect_key($errors, array_flip(array_merge(InboundEmailSettings::LISTS, array_keys(InboundEmailSettings::REOPEN))));
-        if (isset($errors['widget_allowed_origins'])) {
+        if (isset($errors['inbound_email_imap_enabled'])) {
+            $message = 'invalid_imap';
+        } elseif (isset($errors['widget_allowed_origins'])) {
             $message = 'invalid_widget_origins';
         } elseif ($reply_errors !== []) {
             $message = 'invalid_reply_by_email';
@@ -97,11 +101,12 @@ class Admin_Settings
 
             // Inbound Email
             'inbound_email_enabled' => 'absint',
+            'inbound_email_imap_enabled' => 'absint',
             'inbound_email_address' => 'sanitize_email',
             'inbound_email_server' => 'sanitize_text_field',
             'inbound_email_port' => 'absint',
             'inbound_email_username' => 'sanitize_text_field',
-            'inbound_email_password' => 'sanitize_text_field',
+            'inbound_email_password' => 'strval',
             'inbound_email_encryption' => 'sanitize_text_field',
 
             // Notifications
@@ -164,6 +169,17 @@ class Admin_Settings
             $before[$key] = Setting::get($key);
         }
 
+        // A stored password must never be forwarded to a new host.
+        $password = $input['inbound_email_password'] ?? null;
+        if ((string) $before['inbound_email_password'] !== ''
+            && (! is_string($password) || SecretMask::is_masked($password))
+            && isset($input['inbound_email_server'])
+            && sanitize_text_field($input['inbound_email_server']) !== (string) $before['inbound_email_server']) {
+            unset($input['inbound_email_server']);
+            $input['inbound_email_imap_enabled'] = '0';
+            $errors['inbound_email_imap_enabled'] = __('Enter the password again when changing the IMAP host.', 'escalated');
+        }
+
         foreach ($fields as $key => $sanitizer) {
             if (isset($input[$key])) {
                 // The screen posts the mask back for a secret the admin did
@@ -172,6 +188,9 @@ class Admin_Settings
                     continue;
                 }
 
+                if ($key === 'inbound_email_password' && ! is_string($input[$key])) {
+                    continue;
+                }
                 $value = call_user_func($sanitizer, $input[$key]);
 
                 if ($key === 'ticket_reference_prefix' && ! $this->is_valid_ticket_reference_prefix((string) $value)) {
@@ -223,6 +242,12 @@ class Admin_Settings
                 }
             }
         }
+
+        if (Setting::get_bool('inbound_email_imap_enabled') && ! ImapMailbox::configured()) {
+            Setting::set('inbound_email_imap_enabled', '0');
+            $errors['inbound_email_imap_enabled'] = __('Check the mailbox settings and enter the password again.', 'escalated');
+        }
+        ImapPoll::schedule();
 
         // Replies by email. Only the keys the form posts are saved (its
         // checkboxes post a hidden 0 when unticked), so a partial payload

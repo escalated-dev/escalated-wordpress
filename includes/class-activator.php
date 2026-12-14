@@ -1409,6 +1409,7 @@ class Activator
     {
         // Register custom cron intervals via filter.
         add_filter('cron_schedules', [self::class, 'add_cron_schedules']);
+        Cron\ImapPoll::schedule();
 
         if (! wp_next_scheduled('escalated_check_sla')) {
             wp_schedule_event(time(), 'escalated_every_minute', 'escalated_check_sla');

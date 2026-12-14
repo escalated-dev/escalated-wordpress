@@ -65,7 +65,7 @@ class InboundEmailService
      * opens a ticket.
      *
      * @param  Inbound_Message  $message  The email, as parsed by an inbound adapter.
-     * @param  string  $adapter  The inbound email adapter name (mailgun, postmark or ses).
+     * @param  string  $adapter  The inbound email adapter name (mailgun, postmark, ses or imap).
      * @return object|null The ticket that was created or replied to, or null for a
      *                     redelivered email or a failure.
      */
@@ -105,6 +105,10 @@ class InboundEmailService
         ];
 
         $inbound_id = $wpdb->insert($inbound_table, $inbound_data) ? (int) $wpdb->insert_id : 0;
+        // An unread UID will be polled again. Without a receipt it cannot be deduplicated.
+        if ($adapter === 'imap' && ! $inbound_id) {
+            return null;
+        }
 
         try {
             // A reply sent to a staff member's own Reply-To (agent reply by
@@ -128,6 +132,11 @@ class InboundEmailService
             if ($ticket && $author !== false) {
                 // Add reply to existing ticket as its requester.
                 $reply = $this->add_reply_to_ticket($ticket, $message, $author);
+                if ($adapter === 'imap' && ! $reply) {
+                    $this->mark_inbound($inbound_id, 'failed', 'reply_failed');
+
+                    return null;
+                }
 
                 $wpdb->update(
                     $inbound_table,
