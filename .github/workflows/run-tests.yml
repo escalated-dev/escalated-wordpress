@@ -41,7 +41,7 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
-          extensions: mysqli, mbstring, intl
+          extensions: mysqli, mbstring, intl, imap
           coverage: none
 
       - name: Get Composer cache directory

@@ -21,6 +21,10 @@ $s = function ($key, $default = '') use ($settings) {
         <div class="notice notice-success is-dismissible">
             <p><?php esc_html_e('Settings saved successfully.', 'escalated'); ?></p>
         </div>
+    <?php } elseif ($message === 'invalid_imap') { ?>
+        <div class="notice notice-error is-dismissible">
+            <p><?php esc_html_e('Polling is off. Check the IMAP host, port, encryption and username, then enter the password again.', 'escalated'); ?></p>
+        </div>
     <?php } elseif ($message === 'invalid_widget_origins') { ?>
         <div class="notice notice-error is-dismissible">
             <p><?php esc_html_e('Embedding sites were not saved: every entry must be an origin such as https://shop.example.com or https://*.example.com, with no path. Other settings were saved.', 'escalated'); ?></p>
@@ -246,6 +250,19 @@ foreach ($priorities as $key => $data) {
                     <input type="email" id="inbound_email_address" name="inbound_email_address" class="regular-text"
                            value="<?php echo esc_attr($s('inbound_email_address')); ?>"
                            placeholder="support@example.com">
+                </td>
+            </tr>
+            <tr>
+                <th scope="row">
+                    <?php esc_html_e('IMAP polling', 'escalated'); ?>
+                </th>
+                <td>
+                    <input type="hidden" name="inbound_email_imap_enabled" value="0">
+                    <label><input type="checkbox" name="inbound_email_imap_enabled" value="1" <?php checked($s('inbound_email_imap_enabled', '0'), '1'); ?>>
+                        <?php esc_html_e('Check INBOX every minute while inbound email is enabled. This imports existing unread mail and marks handled messages as read. Use a dedicated mailbox with SSL or TLS.', 'escalated'); ?></label>
+                    <?php if (! function_exists('imap_open')) { ?>
+                        <p class="description"><?php esc_html_e('The PHP IMAP extension is missing. Polling cannot run until it is installed.', 'escalated'); ?></p>
+                    <?php } ?>
                 </td>
             </tr>
             <tr>

@@ -1,5 +1,25 @@
 # Inbound email
 
+## IMAP polling
+
+Use a dedicated support mailbox. Install the PHP IMAP extension, then enable
+inbound email and IMAP polling in Escalated settings. Enter the hostname,
+port, username and password. Choose SSL for implicit TLS (usually port 993)
+or TLS for STARTTLS (usually port 143). The certificate must be valid.
+Enter the password again when changing hosts. Polling defaults to off.
+
+WP-Cron checks up to 20 unread messages in INBOX each minute, including
+existing unread mail. Set up a regular cron runner on low-traffic sites.
+The same ticket routing and [agent checks](agent-email-replies.md) apply
+as for webhooks. Only trust a mail server that adds its own authentication
+results and strips untrusted results claiming its identity.
+
+Processed, rejected and ignored messages are marked read and never deleted.
+Messages over 10 MiB, malformed mail and failed deliveries stay unread.
+Inspect failed inbound records before intervening. A saved failure prevents
+automatic replay. The escalated_imap_error action reports the stage and,
+for delivery errors, the mailbox UID.
+
 ## Inbound Email Webhooks
 
 Inbound route pattern:

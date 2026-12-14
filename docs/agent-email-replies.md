@@ -154,7 +154,7 @@ Which results count:
 
 - **SES receipt verdicts** always count. They come in the SNS notification,
   which AWS signs and the plugin verifies.
-- **An `Authentication-Results` header** (Postmark, Mailgun) counts only when
+- **An `Authentication-Results` header** (Postmark, Mailgun, IMAP) counts only when
   its authserv-id, the name at the start of the header, is listed in
   `agent_replies_trusted_authserv_ids`. Only the first such header on the
   message is read. With the list empty no header counts: while
@@ -174,8 +174,7 @@ Where each adapter gets the results:
 | SES | The receipt verdicts in the SNS notification (`receipt.spfVerdict`, `dkimVerdict`, `dmarcVerdict`). The SPF domain is the envelope sender (`mail.source`); a DKIM domain is known only when the message has exactly one `DKIM-Signature`, so in practice SES replies pass on DMARC. |
 | Postmark | The first `Authentication-Results` in the payload's `Headers` list. |
 | Mailgun | The first `Authentication-Results` in `message-headers`. |
-
-This plugin has no IMAP adapter.
+| [IMAP](inbound-email.md#imap-polling) | The first Authentication-Results header in the original message. |
 
 ### Setting up sender checks
 
