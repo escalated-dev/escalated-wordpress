@@ -25,7 +25,7 @@ class Admin_Tickets
      */
     public function render_list(): void
     {
-        if (isset($_GET['action']) && $_GET['action'] === 'view' && ! empty($_GET['ticket_id'])) {
+        if (isset($_GET['action']) && $_GET['action'] === 'view' && (! empty($_GET['ticket_id']) || ! empty($_GET['reference']))) {
             $this->render_detail();
 
             return;
@@ -83,7 +83,10 @@ class Admin_Tickets
      */
     private function render_detail(): void
     {
-        $ticket_id = absint($_GET['ticket_id']);
+        $ticket_id = absint($_GET['ticket_id'] ?? 0);
+        if (! $ticket_id && is_string($_GET['reference'] ?? null)) {
+            $ticket_id = (int) (Ticket::find_by_reference(wp_unslash($_GET['reference']))->id ?? 0);
+        }
         $ticket = Ticket::find($ticket_id);
 
         if (! $ticket) {

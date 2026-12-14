@@ -4,7 +4,7 @@ namespace Escalated;
 
 class Activator
 {
-    public const SCHEMA_VERSION = 'ai-assist-mcp-token-kind-1';
+    public const SCHEMA_VERSION = 'browser-extension-consent-1';
 
     /**
      * Run on plugin activation.
@@ -390,10 +390,26 @@ class Activator
             last_used_ip VARCHAR(45) NULL,
             expires_at DATETIME NULL,
             kind VARCHAR(32) NULL,
+            extension_id VARCHAR(32) NULL,
             created_at DATETIME,
             updated_at DATETIME NULL,
             PRIMARY KEY  (id),
             UNIQUE KEY token (token)
+        ) $charset_collate;";
+        Escalated::schema_delta($sql);
+
+        $sql = "CREATE TABLE {$prefix}extension_codes (
+            digest CHAR(64) NOT NULL,
+            user_id BIGINT UNSIGNED NOT NULL,
+            redirect_uri VARCHAR(128) NOT NULL,
+            challenge CHAR(43) NOT NULL,
+            extension_id VARCHAR(32) NOT NULL,
+            client_name VARCHAR(128) NOT NULL,
+            expires_at BIGINT UNSIGNED NOT NULL,
+            used TINYINT NOT NULL DEFAULT 0,
+            issued_token_id BIGINT UNSIGNED NULL,
+            PRIMARY KEY  (digest),
+            KEY expires_at (expires_at)
         ) $charset_collate;";
         Escalated::schema_delta($sql);
 

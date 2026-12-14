@@ -14,6 +14,7 @@ $tables = [
     'escalated_webhook_deliveries',
     'escalated_webhooks',
     'escalated_api_tokens',
+    'escalated_extension_codes',
     'escalated_settings',
     'escalated_satisfaction_ratings',
     'escalated_ticket_followers',

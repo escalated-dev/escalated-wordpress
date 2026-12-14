@@ -85,6 +85,9 @@ if (! defined('ABSPATH')) {
                     <tr<?php echo $is_expired ? ' style="opacity: 0.6;"' : ''; ?>>
                         <td>
                             <strong><?php echo esc_html($token->name); ?></strong>
+                            <?php if (! empty($token->kind)) { ?>
+                                <small><?php echo esc_html($token->kind.' '.($token->extension_id ?? '')); ?></small>
+                            <?php } ?>
                             <?php if ($is_expired) { ?>
                                 <span class="escalated-text-danger" style="font-size: 11px; font-weight: 600;"><?php esc_html_e('(Expired)', 'escalated'); ?></span>
                             <?php } ?>
