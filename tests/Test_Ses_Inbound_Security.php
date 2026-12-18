@@ -235,6 +235,58 @@ class Test_Ses_Inbound_Security extends WP_UnitTestCase
         }
     }
 
+    public function test_stored_ses_mime_is_loaded_only_from_the_configured_bucket(): void
+    {
+        $raw = "From: Alice <alice@example.org>\r\nTo: support@example.org\r\nSubject: Test\r\nContent-Type: text/plain\r\n\r\nHello";
+        $env = [
+            'ESCALATED_SES_S3_BUCKET' => 'mail.example.org',
+            'ESCALATED_SES_S3_KEY' => 'testkey',
+            'ESCALATED_SES_S3_SECRET' => 'testsecret',
+            'ESCALATED_SES_S3_REGION' => 'us-east-1',
+        ];
+        $previous = array_map('getenv', array_keys($env));
+        foreach ($env as $k => $v) {
+            putenv($k.'='.$v);
+        }
+        $reads = [];
+        $status = 200;
+        $respond = static function ($pre, $args, $url) use (&$reads, $raw, &$status) {
+            $reads[] = [$url, $args];
+
+            return ['headers' => [], 'body' => $raw, 'response' => ['code' => $status]];
+        };
+        add_filter('pre_http_request', $respond, 20, 3);
+        try {
+            $adapter = new Ses_Adapter;
+            $parse = function (array $action, ?string $content = null) use ($adapter) {
+                return $adapter->parse_request($this->make_request([
+                    'Type' => 'Notification',
+                    'Message' => wp_json_encode([
+                        'mail' => ['source' => 'alice@example.org'],
+                        'receipt' => ['action' => $action],
+                        'content' => $content,
+                    ]),
+                ]));
+            };
+            $action = ['type' => 'S3', 'bucketName' => 'mail.example.org', 'objectKey' => 'mail/a +b'];
+            $parse(['bucketName' => 'other'] + $action);
+            $this->assertSame([], $reads);
+            $this->assertSame('Hello', trim((string) $parse($action)->bodyText));
+            $this->assertSame('https://s3.us-east-1.amazonaws.com/mail.example.org/mail/a%20%2Bb', $reads[0][0]);
+            $this->assertSame(0, $reads[0][1]['redirection']);
+            $this->assertSame(40 * 1024 * 1024 + 1, $reads[0][1]['limit_response_size']);
+            $this->assertSame('Hello', trim((string) $parse(['encoding' => 'BASE64'], base64_encode($raw))->bodyText));
+            $status = 206;
+            $this->expectException(\RuntimeException::class);
+            $parse($action);
+        } finally {
+            remove_filter('pre_http_request', $respond, 20);
+            foreach (array_keys($env) as $i => $k) {
+                putenv($previous[$i] === false ? $k : $k.'='.$previous[$i]);
+            }
+        }
+    }
+
     public function test_genuine_notification_fetches_only_the_certificate(): void
     {
         $payload = $this->sign([
