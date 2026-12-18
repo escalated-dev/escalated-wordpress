@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep chat openings and live messages out of ticket emails while preserving webhook events. Email resumes for replies after the session ends.
+
 ## [1.6.16] - 2026-12-14
 
 ### Added
