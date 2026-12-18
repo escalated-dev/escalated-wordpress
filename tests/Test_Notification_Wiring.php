@@ -14,6 +14,7 @@
 
 use Escalated\Models\Setting;
 use Escalated\Services\AssignmentService;
+use Escalated\Services\ChatSessionService;
 use Escalated\Services\NotificationService;
 use Escalated\Services\TicketService;
 use Escalated\Services\WebhookDispatcher;
@@ -174,6 +175,20 @@ class Test_Notification_Wiring extends WP_UnitTestCase
         $this->create_ticket();
 
         $this->assertNull($this->mail_to(get_option('admin_email')));
+    }
+
+    public function test_live_chat_is_silent_until_a_follow_up_reply(): void
+    {
+        $chats = new ChatSessionService;
+        $session = $chats->start('Visitor', 'visitor@example.test', 'Hello');
+        $this->assertNull($this->mail_to(get_option('admin_email')));
+        $chats->send_message((int) $session->id, 'Hi there', $this->agent_id, 'agent');
+        $this->assertNull($this->mail_to('visitor@example.test'));
+
+        $chats->end((int) $session->id, $this->agent_id);
+        reset_phpmailer_instance();
+        $this->tickets->reply((int) $session->ticket_id, $this->agent_id, 'Following up');
+        $this->assertNotNull($this->mail_to('visitor@example.test'));
     }
 
     public function test_agent_reply_emails_the_requester(): void

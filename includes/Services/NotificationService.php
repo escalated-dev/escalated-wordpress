@@ -4,6 +4,7 @@ namespace Escalated\Services;
 
 use Escalated\Mail\Email_Threading;
 use Escalated\Mail\Quoted_Reply;
+use Escalated\Models\ChatSession;
 use Escalated\Models\Setting;
 use Escalated\Models\Ticket;
 use Escalated\Support\InboundEmailSettings;
@@ -415,6 +416,11 @@ class NotificationService
      */
     public function notify_ticket_created(object $ticket): void
     {
+        // The chat session is created after the ticket creation hook fires.
+        if (($ticket->channel ?? '') === 'chat') {
+            return;
+        }
+
         if (TicketAccess::enabled()) {
             $ticket = TicketAccess::without_restriction(static fn () => \Escalated\Models\Ticket::find((int) $ticket->id));
             if (! $ticket) {
@@ -548,6 +554,12 @@ class NotificationService
     {
         if (! empty($reply->is_internal_note)) {
             return;
+        }
+        if (($ticket->channel ?? '') === 'chat') {
+            $session = ChatSession::find_by_ticket_id((int) $ticket->id);
+            if (in_array($session->status ?? $ticket->status ?? '', ['waiting', 'active', 'live'], true)) {
+                return;
+            }
         }
         if (TicketAccess::enabled()) {
             $ticket = TicketAccess::without_restriction(static fn () => \Escalated\Models\Ticket::find((int) $ticket->id));
