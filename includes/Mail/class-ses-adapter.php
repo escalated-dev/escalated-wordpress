@@ -169,9 +169,22 @@ class Ses_Adapter
         $message_content = $json['Message'] ?? '';
         $ses_message = is_string($message_content) ? json_decode($message_content, true) : $message_content;
 
-        // If the SES message contains raw MIME content, parse it.
-        if (is_array($ses_message) && ! empty($ses_message['content'])) {
-            return $this->parse_mime_content($ses_message['content'], $ses_message);
+        if (is_array($ses_message)) {
+            $action = $ses_message['receipt']['action'] ?? [];
+            $content = $ses_message['content'] ?? null;
+            if (is_string($content) && $content !== '') {
+                if ('BASE64' === ($action['encoding'] ?? null)) {
+                    $content = base64_decode($content, true);
+                    if ($content === false) {
+                        throw new \InvalidArgumentException('Invalid Base64 SES content.');
+                    }
+                }
+            } else {
+                $content = SesStorage::read($action);
+            }
+            if ($content !== null) {
+                return $this->parse_mime_content($content, $ses_message);
+            }
         }
 
         // If the SES message has structured mail data.

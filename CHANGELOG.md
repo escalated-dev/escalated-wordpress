@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Read inbound SES messages from a configured S3 bucket. Failed reads return HTTP 500 so SNS can retry. See [setup](docs/inbound-email.md#ses-mail-stored-in-s3).
+
 ### Fixed
 
 - Keep chat openings and live messages out of ticket emails while preserving webhook events. Email resumes for replies after the session ends.
