@@ -4,13 +4,24 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.6.17] - 2026-12-19
+
 ### Added
 
-- Read inbound SES messages from a configured S3 bucket. Failed reads return HTTP 500 so SNS can retry. See [setup](docs/inbound-email.md#ses-mail-stored-in-s3).
+- Read inbound SES messages from a configured S3 bucket. Failed reads return HTTP 500 so SNS can retry. See [setup](https://github.com/escalated-dev/escalated-wordpress/blob/v1.6.17/docs/inbound-email.md#ses-mail-stored-in-s3).
 
 ### Fixed
 
 - Keep chat openings and live messages out of ticket emails while preserving webhook events. Email resumes for replies after the session ends.
+- Decode Base64 SES content before parsing attachments.
+
+### Upgrading
+
+- This patch adds no database migrations.
+- The plugin verifies SES notifications' SNS signatures. Staff API access checks the owner's current WordPress capabilities, and MCP tokens cannot download attachments. Internal notes are excluded from follower mail. The mention parser does not send notifications.
+- WordPress uses its native notification settings. The shared Vue ports' `notify_agents_by_email` and `notify_requesters_by_email` switches and Laravel's new workflow `send_notification` mail delivery are separate integrations.
+- S3 retrieval stays off unless you configure a bucket. Allow the reader to access only the mail prefix.
+- AI assist (`ai_enabled`), the MCP server (`mcp_enabled`) and agent replies by email (`agent_replies_enabled`) remain off by default. Each has its own admin setting.
 
 ## [1.6.16] - 2026-12-14
 

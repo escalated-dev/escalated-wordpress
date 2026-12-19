@@ -4,7 +4,7 @@ Tags: helpdesk, support, tickets, customer support, SLA, ticketing system
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 1.6.16
+Stable tag: 1.6.17
 License: MIT
 License URI: https://opensource.org/licenses/MIT
 
@@ -112,6 +112,10 @@ Escalated sends nothing to an AI provider unless an administrator turns on AI as
 6. Customer portal ticket view with reply form.
 
 == Changelog ==
+
+= 1.6.17 =
+* Suppress ticket emails during live chat and resume them for follow-up replies.
+* Read raw SES mail from a configured S3 bucket and decode Base64 notifications.
 
 = 1.6.16 =
 * Connect browser extensions through staff approval and a revocable token.
