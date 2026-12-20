@@ -55,8 +55,7 @@ jobs:
           cd build
           zip -r ../release/escalated.zip escalated
 
-      - name: Create GitHub release and upload asset
-        uses: softprops/action-gh-release@v3
-        with:
-          files: release/escalated.zip
-          generate_release_notes: true
+      - name: Attach the plugin ZIP and preserve existing release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/release.sh

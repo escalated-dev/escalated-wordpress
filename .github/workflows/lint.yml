@@ -18,6 +18,9 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
+      - name: Check release commands
+        run: bash scripts/test-release.sh
+
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
         with:
