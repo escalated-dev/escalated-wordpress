@@ -1101,7 +1101,7 @@ class Ticket_Controller extends Base_Controller
         $updated_ticket = (new MacroService)->apply($macro, (int) $ticket->id, $user_id);
 
         return $this->success([
-            'message' => 'Applied '.$macro->name.'.',
+            'message' => sprintf('Macro "%s" applied.', $macro->name),
             'ticket' => Ticket::enrich($updated_ticket),
         ]);
     }
