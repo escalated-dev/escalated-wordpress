@@ -312,6 +312,27 @@ class ChatSessionService
     }
 
     /**
+     * End a chat nobody answered. Unlike end(), the ticket stays open and
+     * continues by email. Fires escalated_chat_ended ($session, null,
+     * 'system') for the chat.ended webhook, then escalated_chat_abandoned
+     * ($session), which sends the new-ticket email held back during the chat.
+     * Returns null when the chat was answered or has already ended.
+     */
+    public function abandon(int $session_id): ?object
+    {
+        if (! ChatSession::end_if_unanswered($session_id)) {
+            return null;
+        }
+
+        $session = ChatSession::find($session_id);
+
+        do_action('escalated_chat_ended', $session, null, 'system');
+        do_action('escalated_chat_abandoned', $session);
+
+        return $session;
+    }
+
+    /**
      * Get all waiting chat sessions.
      */
     public function get_waiting(): array
