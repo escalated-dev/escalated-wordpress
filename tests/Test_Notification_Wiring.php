@@ -191,6 +191,30 @@ class Test_Notification_Wiring extends WP_UnitTestCase
         $this->assertNotNull($this->mail_to('visitor@example.test'));
     }
 
+    public function test_an_unanswered_chat_sends_the_held_back_new_ticket_email_once(): void
+    {
+        $chats = new ChatSessionService;
+        $session = $chats->start('Visitor', 'visitor@example.test', 'Anyone there?');
+        $admin = get_option('admin_email');
+
+        (new \Escalated\Cron\Chat_Cleanup)->run();
+        $this->assertNull($this->mail_to($admin), 'nothing while the chat is still waiting');
+
+        \Escalated\Models\ChatSession::update((int) $session->id, [
+            'created_at' => wp_date('Y-m-d H:i:s', time() - 11 * MINUTE_IN_SECONDS),
+        ]);
+        (new \Escalated\Cron\Chat_Cleanup)->run();
+        $this->assertNotNull($this->mail_to($admin));
+        $this->assertStringContainsString('Anyone there?', $this->mail_to($admin)->body);
+
+        reset_phpmailer_instance();
+        (new \Escalated\Cron\Chat_Cleanup)->run();
+        $this->assertNull($this->mail_to($admin), 'sent once');
+
+        $this->tickets->reply((int) $session->ticket_id, $this->agent_id, 'Sorry for the wait');
+        $this->assertNotNull($this->mail_to('visitor@example.test'));
+    }
+
     public function test_agent_reply_emails_the_requester(): void
     {
         $ticket = $this->create_ticket();

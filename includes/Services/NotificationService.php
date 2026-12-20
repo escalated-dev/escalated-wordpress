@@ -44,6 +44,7 @@ class NotificationService
         add_action('escalated_chat_transferred', [$this, 'on_chat_transferred'], 100, 4);
         add_action('escalated_chat_message', [$this, 'on_chat_message'], 100, 3);
         add_action('escalated_chat_ended', [$this, 'on_chat_ended'], 100, 3);
+        add_action('escalated_chat_abandoned', [$this, 'on_chat_abandoned'], 100, 1);
     }
 
     public function on_ticket_resolved($ticket, $causer_id = null): void
@@ -132,6 +133,21 @@ class NotificationService
         $this->dispatch_chat_event('chat.ended', $session, [
             'ended_by' => in_array($ended_by, ['agent', 'customer', 'system'], true) ? $ended_by : 'system',
         ]);
+    }
+
+    /**
+     * A chat nobody answered became an ordinary ticket: send the new-ticket
+     * email that was held back while the chat was live.
+     */
+    public function on_chat_abandoned($session): void
+    {
+        $ticket_id = (int) ($session->ticket_id ?? 0);
+        $ticket = $ticket_id ? TicketAccess::without_restriction(static fn () => \Escalated\Models\Ticket::find($ticket_id)) : null;
+        if (! $this->is_ticket($ticket) || ! Setting::get_bool('notification_new_ticket', true)) {
+            return;
+        }
+
+        $this->safely('ticket.created email', fn () => $this->send_ticket_created_email($ticket));
     }
 
     /**
@@ -417,10 +433,19 @@ class NotificationService
     public function notify_ticket_created(object $ticket): void
     {
         // The chat session is created after the ticket creation hook fires.
+        // An unanswered chat sends this email later (on_chat_abandoned).
         if (($ticket->channel ?? '') === 'chat') {
             return;
         }
 
+        $this->send_ticket_created_email($ticket);
+    }
+
+    /**
+     * The new-ticket email itself, to the admin and the ticket's agents.
+     */
+    private function send_ticket_created_email(object $ticket): void
+    {
         if (TicketAccess::enabled()) {
             $ticket = TicketAccess::without_restriction(static fn () => \Escalated\Models\Ticket::find((int) $ticket->id));
             if (! $ticket) {

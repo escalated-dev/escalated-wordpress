@@ -115,6 +115,43 @@ class ChatSession
     }
 
     /**
+     * Waiting sessions no agent has taken, started at or before the cutoff
+     * (site time, as stored).
+     */
+    public static function get_unanswered(string $cutoff): array
+    {
+        $wpdb = \Escalated\Escalated::db();
+        $table = static::table();
+
+        return $wpdb->get_results(
+            $wpdb->prepare(
+                "SELECT * FROM {$table} WHERE status = 'waiting' AND agent_id IS NULL AND created_at <= %s",
+                $cutoff
+            )
+        );
+    }
+
+    /**
+     * End a session only if it is still waiting with no agent. True when this
+     * call ended it, so overlapping cron runs act on a session once.
+     */
+    public static function end_if_unanswered(int $id): bool
+    {
+        $wpdb = \Escalated\Escalated::db();
+        $table = static::table();
+        $now = current_time('mysql');
+
+        return (int) $wpdb->query(
+            $wpdb->prepare(
+                "UPDATE {$table} SET status = 'ended', ended_at = %s, updated_at = %s WHERE id = %d AND status = 'waiting' AND agent_id IS NULL",
+                $now,
+                $now,
+                $id
+            )
+        ) === 1;
+    }
+
+    /**
      * Get idle sessions (no activity within cutoff).
      */
     public static function get_idle(string $cutoff): array

@@ -534,6 +534,7 @@
         "cron_schedules @10 Escalated\\Activator::add_cron_schedules (1)",
         "deactivate_{plugin} @10 Escalated\\Deactivator::deactivate (1)",
         "escalated_auto_close @10 Escalated\\Cron\\Auto_Close::run (1)",
+        "escalated_chat_abandoned @100 Escalated\\Services\\NotificationService::on_chat_abandoned (1)",
         "escalated_chat_accepted @100 Escalated\\Services\\NotificationService::on_chat_assigned (2)",
         "escalated_chat_accepted @50 Escalated\\Services\\WorkflowListener::on_chat_assigned (2)",
         "escalated_chat_cleanup @10 Escalated\\Cron\\Chat_Cleanup::run (1)",

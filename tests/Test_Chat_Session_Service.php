@@ -162,4 +162,60 @@ class Test_Chat_Session_Service extends WP_UnitTestCase
 
         $this->assertEquals(2, $depth);
     }
+
+    // =========================================================================
+    // Cleanup Tests
+    // =========================================================================
+
+    public function test_cleanup_keeps_a_new_chat_on_a_site_behind_utc(): void
+    {
+        // Chat times are stored in the site's timezone (current_time('mysql')).
+        update_option('timezone_string', 'America/New_York');
+        $session = $this->start_chat();
+
+        (new \Escalated\Cron\Chat_Cleanup)->run();
+
+        $this->assertSame('waiting', \Escalated\Models\ChatSession::find((int) $session->id)->status);
+    }
+
+    public function test_cleanup_ends_an_idle_chat_on_a_site_ahead_of_utc(): void
+    {
+        update_option('timezone_string', 'Asia/Tokyo');
+        $session = $this->start_chat();
+        $this->service->accept((int) $session->id, $this->agent_id);
+        \Escalated\Models\ChatSession::update((int) $session->id, [
+            'last_activity_at' => wp_date('Y-m-d H:i:s', time() - 31 * MINUTE_IN_SECONDS),
+        ]);
+
+        (new \Escalated\Cron\Chat_Cleanup)->run();
+
+        $this->assertSame('ended', \Escalated\Models\ChatSession::find((int) $session->id)->status);
+    }
+
+    public function test_cleanup_ends_an_unanswered_chat_and_keeps_its_ticket_open(): void
+    {
+        $answered = $this->start_chat(['name' => 'Answered']);
+        $this->service->accept((int) $answered->id, $this->agent_id);
+        $unanswered = $this->start_chat(['name' => 'Unanswered']);
+        $recent = $this->start_chat(['name' => 'Recent']);
+        $eleven_minutes_ago = wp_date('Y-m-d H:i:s', time() - 11 * MINUTE_IN_SECONDS);
+        foreach ([$answered, $unanswered] as $session) {
+            \Escalated\Models\ChatSession::update((int) $session->id, ['created_at' => $eleven_minutes_ago]);
+        }
+        $abandoned = [];
+        $listener = function ($session) use (&$abandoned) {
+            $abandoned[] = (int) $session->id;
+        };
+        add_action('escalated_chat_abandoned', $listener);
+
+        (new \Escalated\Cron\Chat_Cleanup)->run();
+        (new \Escalated\Cron\Chat_Cleanup)->run();
+        remove_action('escalated_chat_abandoned', $listener);
+
+        $this->assertSame([(int) $unanswered->id], $abandoned, 'once, and only for the unanswered chat');
+        $this->assertSame('ended', \Escalated\Models\ChatSession::find((int) $unanswered->id)->status);
+        $this->assertSame('open', \Escalated\Models\Ticket::find((int) $unanswered->ticket_id)->status);
+        $this->assertSame('active', \Escalated\Models\ChatSession::find((int) $answered->id)->status);
+        $this->assertSame('waiting', \Escalated\Models\ChatSession::find((int) $recent->id)->status);
+    }
 }
