@@ -453,6 +453,26 @@ class Test_Api extends WP_UnitTestCase
     // Delete Ticket
     // =========================================================================
 
+    public function test_apply_macro_answers_as_the_staff_contract_says(): void
+    {
+        $ticket = $this->create_ticket(['priority' => 'low']);
+        $other = $this->factory->user->create(['role' => 'administrator']);
+        $shared = \Escalated\Models\Macro::create(['name' => 'Raise priority', 'actions' => [['type' => 'change_priority', 'value' => 'high']], 'is_shared' => 1, 'created_by' => $this->admin_id]);
+        $private = \Escalated\Models\Macro::create(['name' => 'Private', 'actions' => [['type' => 'change_priority', 'value' => 'urgent']], 'is_shared' => 0, 'created_by' => $other]);
+        $route = 'tickets/'.$ticket->reference.'/macro';
+
+        // Unknown, or neither shared nor the caller's: the same 404 either way.
+        foreach ([$private, 2147483000] as $id) {
+            $response = $this->server->dispatch($this->create_request('POST', $route, ['macro_id' => $id]));
+            $this->assertSame(404, $response->get_status(), 'macro_id '.$id);
+        }
+
+        $response = $this->server->dispatch($this->create_request('POST', $route, ['macro_id' => $shared]));
+        $this->assertSame(200, $response->get_status());
+        $this->assertSame('Macro "Raise priority" applied.', $response->get_data()['message']);
+        $this->assertSame('high', Ticket::find($ticket->id)->priority);
+    }
+
     public function test_delete_ticket_via_api(): void
     {
         $ticket = $this->create_ticket();
