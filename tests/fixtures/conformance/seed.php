@@ -65,6 +65,7 @@ $vars = [
     'URL' => rest_url('escalated/v1'),
     'NATIVE_TOKEN' => ApiToken::create_token($agent, 'Native checks', ['agent'])['token'],
     'TOKEN' => ApiToken::create_token($agent, 'Contract', ['agent'])['token'],
+    'MAIL_TOKEN' => ApiToken::create_token($agent, 'Mail checks', ['agent'])['token'],
     'REVOCABLE_TOKEN' => ApiToken::create_token($agent, 'Disposable', ['agent'])['token'],
     'ADMIN_TOKEN' => ApiToken::create_token($admin, 'Admin', ['admin', 'agent'])['token'],
     'MCP_TOKEN' => ApiToken::create_token($agent, 'MCP: Contract', ['agent'], McpSettings::TOKEN_KIND)['token'],

@@ -77,5 +77,5 @@ jobs:
           node "$checks/admin.mjs"
           cd "$RUNNER_TEMP/ctx/conformance"
           npm test
-          npm run test:mail
+          ESCALATED_CONFORMANCE_TOKEN="$ESCALATED_CONFORMANCE_MAIL_TOKEN" npm run test:mail
           npm run test:mcp
