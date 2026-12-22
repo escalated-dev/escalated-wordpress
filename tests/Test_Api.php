@@ -461,6 +461,12 @@ class Test_Api extends WP_UnitTestCase
         $private = \Escalated\Models\Macro::create(['name' => 'Private', 'actions' => [['type' => 'change_priority', 'value' => 'urgent']], 'is_shared' => 0, 'created_by' => $other]);
         $route = 'tickets/'.$ticket->reference.'/macro';
 
+        // Missing or not an integer: 422, not REST validation's 400.
+        foreach ([[], ['macro_id' => 'abc'], ['macro_id' => '12abc'], ['macro_id' => 1.5]] as $body) {
+            $response = $this->server->dispatch($this->create_request('POST', $route, $body));
+            $this->assertSame(422, $response->get_status(), 'body '.wp_json_encode($body));
+        }
+
         // Unknown, or neither shared nor the caller's: the same 404 either way.
         foreach ([$private, 2147483000] as $id) {
             $response = $this->server->dispatch($this->create_request('POST', $route, ['macro_id' => $id]));
