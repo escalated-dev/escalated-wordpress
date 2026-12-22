@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - Staff API `POST /tickets/{reference}/macro` now answers `Macro "<name>" applied.` as staff API contract v1 says (was `Applied <name>.`).
+- Staff API `POST /tickets/{reference}/macro` answers 422 for a missing or non-integer `macro_id`, as the contract says (was 400 from REST argument validation).
 - End chats that wait 10 minutes without an agent (the `chat_abandon_timeout` setting), as the other backends do. The ticket stays open, the admin and the ticket's agents get the new-ticket email that was held back during the chat, and later replies are emailed. Before, an unanswered chat waited for the 30-minute idle cleanup, which resolved it without telling anyone.
 - Compare chat idle times in the site's timezone. On sites behind UTC, the idle cleanup ended new chats within a minute. On sites ahead of UTC, it ended idle chats hours late.
 

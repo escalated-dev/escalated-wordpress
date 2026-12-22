@@ -326,11 +326,9 @@ class Ticket_Controller extends Base_Controller
                             'type' => 'string',
                             'sanitize_callback' => 'sanitize_text_field',
                         ],
-                        'macro_id' => [
-                            'required' => true,
-                            'type' => 'integer',
-                            'sanitize_callback' => 'absint',
-                        ],
+                        // macro_id is checked in apply_macro(): the staff API
+                        // contract answers a missing or non-integer id with 422,
+                        // where REST arg validation would answer 400.
                     ],
                 ],
             ]
@@ -1068,9 +1066,10 @@ class Ticket_Controller extends Base_Controller
             return $ticket;
         }
 
-        $macro_id = absint($request->get_param('macro_id'));
+        $raw = $request->get_param('macro_id');
+        $macro_id = (is_int($raw) || (is_string($raw) && ctype_digit($raw))) ? (int) $raw : 0;
 
-        if (! $macro_id) {
+        if ($macro_id < 1) {
             return $this->error('escalated_missing_macro', __('Macro ID is required.', 'escalated'), 422);
         }
 
