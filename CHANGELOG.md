@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security
+
+- Update the bundled phpseclib to 3.0.60 and Guzzle to 8.8.1 (with guzzlehttp/psr7 3.7.0). phpseclib 3.0.59, pulled in for SAML through onelogin/php-saml and xmlseclibs, trusted certificates fetched through AIA caIssuers without CA or validity checks and had several denial-of-service bugs. Guzzle 8.7.0 could use a request's `Proxy` header as the HTTP proxy. Both ship in the plugin ZIP's `vendor/`.
+
 ### Fixed
 
 - Staff API `POST /tickets/{reference}/macro` now answers `Macro "<name>" applied.` as staff API contract v1 says (was `Applied <name>.`).
