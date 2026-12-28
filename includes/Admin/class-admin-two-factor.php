@@ -158,10 +158,13 @@ class Admin_Two_Factor
                 if (! $record) {
                     return ['ok' => false, 'error' => 'no_pending'];
                 }
-                if (! $service->verify_and_consume($record, $code)) {
+                $step = $service->accepted_step($record, $code);
+                if ($step === null) {
                     return ['ok' => false, 'error' => 'code'];
                 }
-                TwoFactor::confirm($record->id);
+                if (! TwoFactor::confirm($record, $step)) {
+                    return ['ok' => false, 'error' => 'no_pending'];
+                }
                 // The code just entered proves the second factor for this session.
                 TwoFactorGate::mark_passed($user_id);
                 AuditLog::record('two_factor.enabled', 'User', $user_id);

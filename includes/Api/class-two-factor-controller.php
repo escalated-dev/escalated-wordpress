@@ -230,13 +230,16 @@ class Two_Factor_Controller extends Base_Controller
             return $this->error('escalated_no_pending_setup', __('No pending two-factor setup found.', 'escalated'), 422);
         }
 
-        $service = new TwoFactorService;
+        $step = (new TwoFactorService)->accepted_step($record, $code);
 
-        if (! $service->verify_and_consume($record, $code)) {
+        if ($step === null) {
             return $this->error('escalated_invalid_code', __('Invalid verification code.', 'escalated'), 422);
         }
 
-        TwoFactor::confirm($record->id);
+        // Confirmed, cancelled or replaced since it was read.
+        if (! TwoFactor::confirm($record, $step)) {
+            return $this->error('escalated_no_pending_setup', __('No pending two-factor setup found.', 'escalated'), 422);
+        }
 
         AuditLog::record('two_factor.enabled', 'User', $user_id, null, null, $user_id);
 

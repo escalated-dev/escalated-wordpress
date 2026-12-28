@@ -187,28 +187,25 @@ class TwoFactor
     }
 
     /**
-     * Mark a pending record confirmed (2FA fully enabled). Also sets the columns
-     * count_attempt() needs, so that this fails while they are missing: the
-     * user could not pass the challenge.
+     * Mark a pending record confirmed (2FA fully enabled) and record the time
+     * step of the code that confirmed it, only if the record is still as it
+     * was read: false when it is gone or already confirmed. Also sets the
+     * columns count_attempt() needs, so that this fails while they are
+     * missing: the user could not pass the challenge.
      *
-     * @param  int  $id
-     *
-     * @throws TwoFactorUnavailable when it was not saved.
+     * @throws TwoFactorUnavailable when it could not be saved.
      */
-    public static function confirm($id): void
+    public static function confirm(object $record, int $step): bool
     {
-        $wpdb = \Escalated\Escalated::db();
-        $table = static::table();
         $now = current_time('mysql');
 
-        $updated = self::written($wpdb->update(
-            $table,
-            ['confirmed_at' => $now, 'attempts' => 0, 'attempts_reset_at' => 0, 'updated_at' => $now],
-            ['id' => (int) $id, 'confirmed_at' => null]
-        ));
-        if ($updated !== 1) {
-            throw new TwoFactorUnavailable('The two-factor setup to confirm is gone or already confirmed.');
-        }
+        return self::written(\Escalated\Escalated::db()->update(static::table(), [
+            'confirmed_at' => $now,
+            'last_used_step' => $step,
+            'attempts' => 0,
+            'attempts_reset_at' => 0,
+            'updated_at' => $now,
+        ], ['confirmed_at' => null] + static::as_read($record))) === 1;
     }
 
     /**

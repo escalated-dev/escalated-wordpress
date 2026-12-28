@@ -219,7 +219,7 @@ class Test_Two_Factor extends WP_UnitTestCase
             'secret' => 'SECRETSECRETSECR',
             'recovery_codes' => $codes,
         ]);
-        TwoFactor::confirm($id);
+        TwoFactor::confirm(TwoFactor::find($id), 0);
 
         $this->assertSame(2, TwoFactor::remaining_recovery_codes(TwoFactor::find($id)));
 
@@ -242,7 +242,7 @@ class Test_Two_Factor extends WP_UnitTestCase
             'secret' => 'SECRETSECRETSECR',
             'recovery_codes' => ['AAAA1111-BBBB2222', 'CCCC3333-DDDD4444'],
         ]);
-        TwoFactor::confirm($id);
+        TwoFactor::confirm(TwoFactor::find($id), 0);
 
         // Run another request between the read and the write.
         $between = static function (callable $other): void {
@@ -278,7 +278,7 @@ class Test_Two_Factor extends WP_UnitTestCase
             'secret' => 'SECRETSECRETSECR',
             'recovery_codes' => ['CODE-1', 'CODE-2', 'CODE-3', 'CODE-4', 'CODE-5'],
         ]);
-        TwoFactor::confirm($id);
+        TwoFactor::confirm(TwoFactor::find($id), 0);
 
         // Another code is used between the read and the write, `$times` times.
         $others = ['CODE-2', 'CODE-3', 'CODE-4', 'CODE-5'];
@@ -347,7 +347,7 @@ class Test_Two_Factor extends WP_UnitTestCase
         ]);
 
         $this->assertFalse(TwoFactor::is_confirmed(TwoFactor::find($id)));
-        TwoFactor::confirm($id);
+        TwoFactor::confirm(TwoFactor::find($id), 0);
         $this->assertTrue(TwoFactor::is_confirmed(TwoFactor::find($id)));
     }
 
@@ -484,7 +484,7 @@ class Test_Two_Factor extends WP_UnitTestCase
             'secret' => $this->service()->generate_secret(),
             'recovery_codes' => ['AAAA1111-BBBB2222'],
         ]);
-        TwoFactor::confirm($id);
+        TwoFactor::confirm(TwoFactor::find($id), 0);
 
         foreach ([
             [[], 'escalated_invalid_code'],
@@ -513,7 +513,7 @@ class Test_Two_Factor extends WP_UnitTestCase
             'secret' => $this->service()->generate_secret(),
             'recovery_codes' => ['AAAA1111-BBBB2222'],
         ]);
-        TwoFactor::confirm($id);
+        TwoFactor::confirm(TwoFactor::find($id), 0);
         $routes = [['POST', '/verify'], ['POST', '/recovery-codes'], ['DELETE', '']];
 
         foreach ([0, 0, 0, 1, 2] as $i) {
@@ -531,11 +531,12 @@ class Test_Two_Factor extends WP_UnitTestCase
     private function enrolled_user(): array
     {
         [$user_id, $token] = $this->authed_user();
-        TwoFactor::confirm(TwoFactor::create([
+        $id = TwoFactor::create([
             'user_id' => $user_id,
             'secret' => $this->service()->generate_secret(),
             'recovery_codes' => ['AAAA1111-BBBB2222', 'CCCC3333-DDDD4444'],
-        ]));
+        ]);
+        TwoFactor::confirm(TwoFactor::find($id), 0);
 
         return [$user_id, $token];
     }
@@ -624,7 +625,7 @@ class Test_Two_Factor extends WP_UnitTestCase
                 $this->assertSame(500, $response->get_status(), $method.$path.' '.$field);
             }
             $record = TwoFactor::confirmed_for_user($user_id);
-            $this->assertNull($record->last_used_step);
+            $this->assertSame(0, (int) $record->last_used_step);
             $this->assertSame(2, TwoFactor::remaining_recovery_codes($record));
         }
         foreach (['disable_failed', 'recovery_codes_failed', 'challenge_failed'] as $action) {
@@ -657,15 +658,19 @@ class Test_Two_Factor extends WP_UnitTestCase
 
         $secret = $this->service()->generate_secret();
         TwoFactor::create(['user_id' => $user_id, 'secret' => $secret, 'recovery_codes' => []]);
-        $code = fn (int $step): string => $this->service()->generate_totp($secret, (int) floor(time() / 30) + $step);
-        $response = $this->while_failing('SET `confirmed_at`', fn () => $this->server->dispatch(
-            $this->request('POST', '/escalated/v1/admin/two-factor/confirm', $token, ['code' => $code(0)])
-        ));
-        $this->assertSame(500, $response->get_status());
-        $confirm = $this->while_failing('SET `confirmed_at`', static fn () => Admin_Two_Factor::apply('confirm', $user_id, ['code' => $code(1)]));
+        $code = $this->service()->generate_totp($secret, (int) floor(time() / 30));
+        $rest = fn (): int => $this->server->dispatch(
+            $this->request('POST', '/escalated/v1/admin/two-factor/confirm', $token, ['code' => $code])
+        )->get_status();
+        $this->assertSame(500, $this->while_failing('SET `confirmed_at`', $rest));
+        $confirm = $this->while_failing('SET `confirmed_at`', static fn () => Admin_Two_Factor::apply('confirm', $user_id, ['code' => $code]));
         $this->assertSame(['ok' => false, 'error' => 'failed'], $confirm);
         $this->assertNotNull(TwoFactor::pending_for_user($user_id));
         $this->assertSame(0, AuditLog::count(['action' => 'two_factor.enabled']));
+
+        // The code was not used up, and is now.
+        $this->assertSame(200, $rest());
+        $this->assertFalse($this->service()->verify_and_consume(TwoFactor::confirmed_for_user($user_id), $code));
     }
 
     public function test_disabling_is_audited_once_and_only_when_an_enrolment_was_removed(): void
@@ -741,7 +746,7 @@ class Test_Two_Factor extends WP_UnitTestCase
         // An unfinished setup is confirmed: it needs a code now.
         [$user_id] = $this->authed_user();
         $id = TwoFactor::create(['user_id' => $user_id, 'secret' => $this->service()->generate_secret(), 'recovery_codes' => []]);
-        $this->before_the_change(static fn () => TwoFactor::confirm($id));
+        $this->before_the_change(static fn () => TwoFactor::confirm(TwoFactor::find($id), 0));
         $this->assertSame('code', TwoFactorGate::disable($user_id, []));
         $this->assertSame(1, (int) TwoFactor::confirmed_for_user($user_id)->attempts);
 
@@ -752,7 +757,7 @@ class Test_Two_Factor extends WP_UnitTestCase
         $this->before_the_change(static function () use ($user_id, &$new): void {
             TwoFactor::delete_for_user($user_id);
             $new = TwoFactor::create(['user_id' => $user_id, 'secret' => 'SECRETSECRETSECR', 'recovery_codes' => ['AAAA1111-BBBB2222']]);
-            TwoFactor::confirm($new);
+            TwoFactor::confirm(TwoFactor::find($new), 0);
         }, '/^UPDATE '.TwoFactor::table().'\s+SET attempts/');
         $this->assertSame('failed', TwoFactorGate::disable($user_id, ['recovery_code' => 'AAAA1111-BBBB2222']));
         $this->assertSame((int) $new, (int) TwoFactor::confirmed_for_user($user_id)?->id);
@@ -776,23 +781,34 @@ class Test_Two_Factor extends WP_UnitTestCase
 
     public function test_a_second_confirmation_changes_nothing(): void
     {
-        [$user_id, $token] = $this->authed_user();
-        $secret = $this->service()->generate_secret();
-        TwoFactor::create(['user_id' => $user_id, 'secret' => $secret, 'recovery_codes' => []]);
         $slice = (int) floor(time() / 30);
-        $confirm = fn (int $step): int => $this->server->dispatch($this->request(
-            'POST', '/escalated/v1/admin/two-factor/confirm', $token, ['code' => $this->service()->generate_totp($secret, $step)]
-        ))->get_status();
+        // The other request uses the same code, or a later one.
+        foreach ([$slice, $slice + 1] as $i => $other) {
+            [$user_id, $token] = $this->authed_user();
+            $secret = $this->service()->generate_secret();
+            $confirm = fn (int $step): WP_REST_Response => $this->server->dispatch($this->request(
+                'POST', '/escalated/v1/admin/two-factor/confirm', $token, ['code' => $this->service()->generate_totp($secret, $step)]
+            ));
+            $second = [
+                fn () => $this->assertSame('escalated_no_pending_setup', $confirm($slice)->get_data()['code']),
+                fn () => $this->assertSame('no_pending', Admin_Two_Factor::apply('confirm', $user_id, ['code' => $this->service()->generate_totp($secret, $slice)])['error']),
+            ];
+            foreach ($second as $j => $run) {
+                TwoFactor::delete_for_user($user_id);
+                TwoFactor::create(['user_id' => $user_id, 'secret' => $secret, 'recovery_codes' => []]);
+                // It confirms first, and then a wrong code is tried.
+                $this->before_the_change(function () use ($confirm, $other, $user_id): void {
+                    $this->assertSame(200, $confirm($other)->get_status());
+                    $this->assertSame('code', TwoFactorGate::disable($user_id, ['code' => 'abcdef']));
+                }, '/SET `confirmed_at`/');
+                $run();
 
-        // Another request confirms with a later code and a code is tried.
-        $this->before_the_change(function () use ($confirm, $slice, $user_id): void {
-            $this->assertSame(200, $confirm($slice + 1));
-            $this->assertSame('code', TwoFactorGate::disable($user_id, ['code' => 'abcdef']));
-        }, '/SET `confirmed_at`/');
-        $this->assertSame(500, $confirm($slice));
-
-        $this->assertSame(1, (int) TwoFactor::confirmed_for_user($user_id)->attempts);
-        $this->assertSame(1, AuditLog::count(['action' => 'two_factor.enabled']));
+                $record = TwoFactor::confirmed_for_user($user_id);
+                $this->assertSame(1, (int) $record->attempts);
+                $this->assertSame($other, (int) $record->last_used_step);
+                $this->assertSame(2 * $i + $j + 1, AuditLog::count(['action' => 'two_factor.enabled']));
+            }
+        }
     }
 
     public function test_replacing_the_recovery_codes_uses_up_the_code(): void
@@ -878,7 +894,7 @@ class Test_Two_Factor extends WP_UnitTestCase
             'secret' => $secret,
             'recovery_codes' => ['OLDOLDOL-DOLDOLDO'],
         ]);
-        TwoFactor::confirm($id);
+        TwoFactor::confirm(TwoFactor::find($id), 0);
 
         $route = '/escalated/v1/admin/two-factor/recovery-codes';
         foreach ([
@@ -913,7 +929,7 @@ class Test_Two_Factor extends WP_UnitTestCase
             'secret' => $this->service()->generate_secret(),
             'recovery_codes' => ['AAAA1111-BBBB2222'],
         ]);
-        TwoFactor::confirm($id);
+        TwoFactor::confirm(TwoFactor::find($id), 0);
 
         $response = $this->server->dispatch(
             $this->request('POST', '/escalated/v1/admin/two-factor/setup', $token)

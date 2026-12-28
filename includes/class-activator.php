@@ -27,8 +27,7 @@ class Activator
         self::schedule_cron_events();
         Services\WebhookDispatcher::migrate_legacy_setting();
 
-        update_option('escalated_version', ESCALATED_VERSION);
-        update_option('escalated_schema_version', self::SCHEMA_VERSION);
+        self::record_versions();
         flush_rewrite_rules();
     }
 
@@ -77,6 +76,24 @@ class Activator
         self::seed_newsletter_options();
         self::schedule_cron_events();
         Services\WebhookDispatcher::migrate_legacy_setting();
+
+        self::record_versions();
+    }
+
+    /**
+     * Record the installed versions, unless the two-factor table is
+     * incomplete and its retry could not be stored: only another upgrade
+     * would complete it then.
+     */
+    private static function record_versions(): void
+    {
+        // Read what is stored: update_option() is also false for no change.
+        wp_cache_delete('alloptions', 'options');
+        if (! isset(wp_load_alloptions()[self::TWO_FACTOR_RETRY]) && ! Models\TwoFactor::has_all_columns()) {
+            delete_option('escalated_schema_version');
+
+            return;
+        }
 
         update_option('escalated_version', ESCALATED_VERSION);
         update_option('escalated_schema_version', self::SCHEMA_VERSION);
