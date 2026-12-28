@@ -145,7 +145,7 @@ class Two_Factor_Controller extends Base_Controller
             'recovery_codes_remaining' => $record && TwoFactor::is_confirmed($record)
                 ? TwoFactor::remaining_recovery_codes($record)
                 : 0,
-            'disable_requires_code' => true,
+            'disable_requires_code' => TwoFactor::is_confirmed($record),
         ]);
     }
 
@@ -299,7 +299,7 @@ class Two_Factor_Controller extends Base_Controller
         $service = new TwoFactorService;
         $recovery_codes = $service->generate_recovery_codes();
 
-        $error = TwoFactorGate::replace_recovery_codes($user_id, $request->get_params(), $recovery_codes);
+        $error = TwoFactorGate::replace_recovery_codes($user_id, $this->body_params($request), $recovery_codes);
         if ($error === 'failed') {
             return $this->error('escalated_two_factor_recovery_codes_failed', __('Failed to replace the recovery codes.', 'escalated'), 500);
         }
@@ -325,7 +325,7 @@ class Two_Factor_Controller extends Base_Controller
 
         $had_record = TwoFactor::for_user($user_id) !== null;
 
-        $error = TwoFactorGate::disable($user_id, $request->get_params());
+        $error = TwoFactorGate::disable($user_id, $this->body_params($request));
         if ($error === 'failed') {
             return $this->error('escalated_two_factor_disable_failed', __('Failed to disable two-factor authentication.', 'escalated'), 500);
         }
@@ -340,6 +340,19 @@ class Two_Factor_Controller extends Base_Controller
         return $this->success([
             'message' => __('Two-factor authentication disabled.', 'escalated'),
         ]);
+    }
+
+    /** The JSON or form body, without the query string: a URL ends up in logs. */
+    private function body_params(WP_REST_Request $request): array
+    {
+        if ($request->is_json_content_type()) {
+            return (array) $request->get_json_params();
+        }
+        // WordPress parses the form body of a DELETE only when it is asked
+        // for the merged parameters.
+        $request->get_params();
+
+        return $request->get_body_params();
     }
 
     /** The response for a refused code: code, recovery_code or throttled. */

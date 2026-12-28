@@ -19,7 +19,8 @@ All notable changes to this project will be documented in this file.
 
 ### Upgrading
 
-- API clients that call `DELETE admin/two-factor` or `POST admin/two-factor/recovery-codes` must send a `code` or `recovery_code` when two-factor is confirmed.
+- API clients that call `DELETE admin/two-factor` or `POST admin/two-factor/recovery-codes` must send a `code` or `recovery_code` in the request body when two-factor is confirmed.
+- The plugin adds two columns to its `two_factors` table automatically.
 
 ## [1.6.17] - 2026-12-19
 

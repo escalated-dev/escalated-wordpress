@@ -4,7 +4,7 @@ namespace Escalated;
 
 class Activator
 {
-    public const SCHEMA_VERSION = 'browser-extension-consent-1';
+    public const SCHEMA_VERSION = 'two-factor-attempts-1';
 
     /**
      * Run on plugin activation.
@@ -768,7 +768,8 @@ class Activator
         // recovery codes. One row per user. `secret` is encrypted at rest;
         // `recovery_codes` is a JSON array of SHA-256 hashes. Mirrors the
         // Laravel reference `two_factor` schema (secret / recovery_codes /
-        // confirmed_at).
+        // confirmed_at). `attempts` counts the codes tried until
+        // `attempts_reset_at` (Unix seconds).
         $sql = "CREATE TABLE {$prefix}two_factors (
             id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
             user_id BIGINT UNSIGNED NOT NULL,
@@ -776,6 +777,8 @@ class Activator
             recovery_codes TEXT NULL,
             confirmed_at DATETIME NULL,
             last_used_step BIGINT NULL,
+            attempts INT UNSIGNED NOT NULL DEFAULT 0,
+            attempts_reset_at BIGINT UNSIGNED NOT NULL DEFAULT 0,
             created_at DATETIME,
             updated_at DATETIME,
             PRIMARY KEY  (id),

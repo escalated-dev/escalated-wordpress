@@ -265,18 +265,28 @@ final class TwoFactorGate
 
         // One transaction, so a code is not used up when the change fails.
         $wpdb = Escalated::db();
-        $wpdb->query('START TRANSACTION');
+        if ($wpdb->query('START TRANSACTION') === false) {
+            return 'failed';
+        }
         $error = 'failed';
         try {
             // Locked: an unfinished setup may be confirmed at this moment.
             $record = TwoFactor::for_user($user_id, true);
-            if (TwoFactor::is_confirmed($record) && ! self::consume_code($record, $field, $value)) {
+            if ($wpdb->last_error !== '') {
+                // No row and a failed query both read as null.
+                $error = 'failed';
+            } elseif (TwoFactor::is_confirmed($record) && ! self::consume_code($record, $field, $value)) {
                 $error = $field;
             } elseif ($change($record)) {
                 $error = null;
             }
+            if ($error === null && $wpdb->query('COMMIT') === false) {
+                $error = 'failed';
+            }
         } finally {
-            $wpdb->query($error === null ? 'COMMIT' : 'ROLLBACK');
+            if ($error !== null) {
+                $wpdb->query('ROLLBACK');
+            }
         }
 
         if ($error === $field && $value !== '') {
@@ -289,13 +299,6 @@ final class TwoFactorGate
     /** Count an attempt with a code: false past ATTEMPTS_PER_MINUTE a minute. */
     public static function allow_attempt(int $user_id): bool
     {
-        $key = 'escalated_2fa_attempts_'.$user_id;
-        $attempts = (int) get_transient($key);
-        if ($attempts >= self::ATTEMPTS_PER_MINUTE) {
-            return false;
-        }
-        set_transient($key, $attempts + 1, MINUTE_IN_SECONDS);
-
-        return true;
+        return TwoFactor::count_attempt($user_id, self::ATTEMPTS_PER_MINUTE, MINUTE_IN_SECONDS);
     }
 }

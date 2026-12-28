@@ -161,8 +161,8 @@ Escalated screens).
   token-authenticated `admin/two-factor` REST routes (self-service
   enrolment for API clients) answer 404 while the switch is off.
   `DELETE admin/two-factor` and `POST admin/two-factor/recovery-codes` take a
-  `code` or `recovery_code` in the body; an unfinished setup is removed
-  without one.
+  `code` or `recovery_code` in the JSON or form body, not in the URL; an
+  unfinished setup is removed without one.
 
 With the switch off nobody is challenged, the Two-Factor screen, the challenge
 and the `admin/two-factor` REST routes answer 404, and enrolments are kept.

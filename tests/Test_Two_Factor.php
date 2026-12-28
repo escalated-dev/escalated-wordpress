@@ -9,6 +9,7 @@
 use Escalated\Models\ApiToken;
 use Escalated\Models\TwoFactor;
 use Escalated\Services\TwoFactorService;
+use Escalated\Support\TwoFactorGate;
 
 class Test_Two_Factor extends WP_UnitTestCase
 {
@@ -361,6 +362,7 @@ class Test_Two_Factor extends WP_UnitTestCase
         )->get_data();
         $this->assertFalse($status['enabled']);
         $this->assertTrue($status['pending']);
+        $this->assertFalse($status['disable_requires_code']);
 
         // 2. Confirm with a valid current code.
         $code = $service->generate_totp($secret, (int) floor(time() / 30));
@@ -377,6 +379,7 @@ class Test_Two_Factor extends WP_UnitTestCase
         $this->assertTrue($status['enabled']);
         $this->assertFalse($status['pending']);
         $this->assertSame(8, $status['recovery_codes_remaining']);
+        $this->assertTrue($status['disable_requires_code']);
 
         // 3. Verify (challenge) with a TOTP code. The confirm code's time step
         // is spent (a code works once), so use the next step's, which the
@@ -412,6 +415,7 @@ class Test_Two_Factor extends WP_UnitTestCase
             $this->request('GET', '/escalated/v1/admin/two-factor', $token)
         )->get_data();
         $this->assertFalse($status['enabled']);
+        $this->assertFalse($status['disable_requires_code']);
     }
 
     public function test_disable_needs_a_valid_code(): void
@@ -423,9 +427,6 @@ class Test_Two_Factor extends WP_UnitTestCase
             'recovery_codes' => ['AAAA1111-BBBB2222'],
         ]);
         TwoFactor::confirm($id);
-
-        $status = $this->server->dispatch($this->request('GET', '/escalated/v1/admin/two-factor', $token));
-        $this->assertTrue($status->get_data()['disable_requires_code']);
 
         foreach ([
             [[], 'escalated_invalid_code'],
@@ -466,6 +467,100 @@ class Test_Two_Factor extends WP_UnitTestCase
             $this->assertSame(429, $response->get_status());
         }
         $this->assertSame(1, TwoFactor::remaining_recovery_codes(TwoFactor::confirmed_for_user($user_id)));
+    }
+
+    /** A confirmed enrolment with two recovery codes. */
+    private function enrolled_user(): array
+    {
+        [$user_id, $token] = $this->authed_user();
+        TwoFactor::confirm(TwoFactor::create([
+            'user_id' => $user_id,
+            'secret' => $this->service()->generate_secret(),
+            'recovery_codes' => ['AAAA1111-BBBB2222', 'CCCC3333-DDDD4444'],
+        ]));
+
+        return [$user_id, $token];
+    }
+
+    public function test_codes_are_read_from_the_body_only(): void
+    {
+        foreach (['', '/recovery-codes'] as $path) {
+            [$user_id, $token] = $this->enrolled_user();
+            $method = $path === '' ? 'DELETE' : 'POST';
+            $send = function (string $token, array $query, string $type = '', string $body = '') use ($method, $path): int {
+                $request = $this->request($method, '/escalated/v1/admin/two-factor'.$path, $token);
+                $request->set_query_params($query);
+                if ($type !== '') {
+                    $request->set_header('Content-Type', $type);
+                    $request->set_body($body);
+                    if ($method === 'POST' && $type !== 'application/json') {
+                        // PHP parses the form body of a POST itself.
+                        parse_str($body, $form);
+                        $request->set_body_params($form);
+                    }
+                }
+
+                return $this->server->dispatch($request)->get_status();
+            };
+
+            $this->assertSame(422, $send($token, ['recovery_code' => 'AAAA1111-BBBB2222']));
+            $this->assertSame(422, $send($token, ['recovery_code' => 'AAAA1111-BBBB2222'], 'application/json', '{}'));
+            $this->assertSame(2, TwoFactor::remaining_recovery_codes(TwoFactor::confirmed_for_user($user_id)));
+            $this->assertSame(200, $send($token, [], 'application/x-www-form-urlencoded', 'recovery_code=AAAA1111-BBBB2222'));
+
+            [, $token] = $this->enrolled_user();
+            $this->assertSame(200, $send($token, [], 'application/json', '{"recovery_code":"AAAA1111-BBBB2222"}'));
+        }
+    }
+
+    public function test_the_attempt_count_is_kept_on_rollback_and_ends_after_a_minute(): void
+    {
+        global $wpdb;
+        [$user_id] = $this->enrolled_user();
+        $attempts = static fn (): int => (int) TwoFactor::for_user($user_id)->attempts;
+
+        // A refused code rolls the change back, not the count.
+        $this->assertSame('code', TwoFactorGate::disable($user_id, ['code' => 'abcdef']));
+        $this->assertSame(1, $attempts());
+
+        for ($i = 2; $i <= TwoFactorGate::ATTEMPTS_PER_MINUTE; $i++) {
+            $this->assertTrue(TwoFactorGate::allow_attempt($user_id));
+        }
+        $this->assertFalse(TwoFactorGate::allow_attempt($user_id));
+        $this->assertSame(TwoFactorGate::ATTEMPTS_PER_MINUTE, $attempts());
+
+        $wpdb->update(TwoFactor::table(), ['attempts_reset_at' => time()], ['user_id' => $user_id]);
+        $this->assertTrue(TwoFactorGate::allow_attempt($user_id));
+        $this->assertSame(1, $attempts());
+    }
+
+    /** @dataProvider failing_queries */
+    public function test_disable_reports_a_failed_query(string $needle): void
+    {
+        global $wpdb;
+        [$user_id] = $this->enrolled_user();
+        $broken = static fn ($query) => str_contains($query, $needle) ? 'NOT A QUERY' : $query;
+        // Before the savepoint filter, which renames the transaction queries.
+        add_filter('query', $broken, 5);
+        $suppressed = $wpdb->suppress_errors(true);
+        try {
+            $error = TwoFactorGate::disable($user_id, ['recovery_code' => 'AAAA1111-BBBB2222']);
+        } finally {
+            $wpdb->suppress_errors($suppressed);
+            remove_filter('query', $broken, 5);
+        }
+
+        $this->assertSame('failed', $error);
+        $this->assertSame(2, TwoFactor::remaining_recovery_codes(TwoFactor::confirmed_for_user($user_id)));
+    }
+
+    public static function failing_queries(): array
+    {
+        return [
+            'start' => ['START TRANSACTION'],
+            'locking read' => ['FOR UPDATE'],
+            'commit' => ['COMMIT'],
+        ];
     }
 
     public function test_disable_removes_an_unfinished_setup_without_a_code(): void

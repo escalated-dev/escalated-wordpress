@@ -308,6 +308,37 @@ class TwoFactor
     }
 
     /**
+     * Count an attempt with a code: false past `$limit` attempts in `$window`
+     * seconds. The count is on the enrolment's row and changes in one
+     * statement, so simultaneous requests cannot exceed the limit. A user
+     * without a row has no code to try and is not limited.
+     */
+    public static function count_attempt(int $user_id, int $limit, int $window): bool
+    {
+        $wpdb = \Escalated\Escalated::db();
+        $table = static::table();
+        $now = time();
+
+        $counted = $wpdb->query($wpdb->prepare(
+            "UPDATE {$table}
+             SET attempts = CASE WHEN attempts_reset_at > %d THEN attempts + 1 ELSE 1 END,
+                 attempts_reset_at = CASE WHEN attempts_reset_at > %d THEN attempts_reset_at ELSE %d END
+             WHERE user_id = %d AND (attempts_reset_at <= %d OR attempts < %d)",
+            $now,
+            $now,
+            $now + $window,
+            $user_id,
+            $now,
+            $limit
+        ));
+        if ($counted === false) {
+            return false;
+        }
+
+        return $counted === 1 || (static::for_user($user_id) === null && $wpdb->last_error === '');
+    }
+
+    /**
      * Number of unused recovery codes remaining on a record.
      *
      * @param  object  $record
