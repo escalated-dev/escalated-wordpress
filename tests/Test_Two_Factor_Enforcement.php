@@ -479,61 +479,37 @@ class Test_Two_Factor_Enforcement extends WP_UnitTestCase
             $this->assertSame(1, $tried);
             $this->assertEqualsWithDelta(time() + MINUTE_IN_SECONDS, (int) get_option($retry), 5);
 
-            // Another request is trying: it is left to that one.
+            // Another request read the same due time, or was the first to try
+            // and ended early: nothing within the minute, then one try.
+            $claim = 'two_factor_table_retry_at';
+            $this->assertEqualsWithDelta(time() + MINUTE_IN_SECONDS, Setting::get_int($claim), 5);
             update_option($retry, time());
             $tried = 0;
-            $lock = 'escalated-two-factor-'.md5(TwoFactor::table());
-            $this->assertSame('1', $wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s, 0)', $lock)));
             Activator::maybe_upgrade();
-            $wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)', $lock));
             $this->assertSame(0, $tried);
-
-            // Another one tried after this one read the options.
-            $other = (string) (time() + 30);
-            $taken = false;
-            add_filter('query', static function ($query) use (&$taken, $other, $retry) {
-                global $wpdb;
-                if (! $taken && str_contains($query, 'GET_LOCK')) {
-                    $taken = true;
-                    $wpdb->update($wpdb->options, ['option_value' => $other], ['option_name' => $retry]);
-                }
-
-                return $query;
-            });
+            Setting::set($claim, (string) time());
             Activator::maybe_upgrade();
-            $this->assertTrue($taken);
-            $this->assertSame(0, $tried);
-            $this->assertSame($other, get_option($retry));
-
-            // The server refuses locks: it is tried without one, at most once
-            // a minute, and nothing is logged for the lock.
-            $locks = [];
-            $refused = static function ($query) use (&$locks) {
-                if (preg_match('/SELECT (GET|RELEASE)_LOCK/', $query, $m)) {
-                    $locks[] = $m[1];
-
-                    return 'NOT A LOCK';
-                }
-
-                return $query;
-            };
-            update_option($retry, time());
-            $log = tempnam(sys_get_temp_dir(), 'log');
-            $previous = ini_set('error_log', $log);
-            $connection->suppress_errors(false);
-            add_filter('query', $refused);
-            Activator::maybe_upgrade();
-            Activator::maybe_upgrade();
-            remove_filter('query', $refused);
-            $this->assertFalse($connection->suppress_errors(true));
-            ini_set('error_log', (string) $previous);
-            $logged = (string) file_get_contents($log);
-            unlink($log);
             $this->assertSame(1, $tried);
-            $this->assertSame(['GET'], $locks);
+
+            // Another one completed the table after this one read the options.
+            update_option($retry, time());
+            $stale = wp_load_alloptions();
+            $wpdb->delete($wpdb->options, ['option_name' => $retry]);
+            wp_cache_set('alloptions', $stale, 'options');
+            $tried = 0;
+            Activator::maybe_upgrade();
+            $this->assertSame(0, $tried);
+            $this->assertFalse(get_option($retry));
+
+            // The settings cannot be written to: again after a minute.
+            $broken = static fn ($query) => str_contains($query, Setting::table()) ? 'NOT A QUERY' : $query;
+            update_option($retry, time());
+            Setting::set($claim, (string) time());
+            add_filter('query', $broken);
+            Activator::maybe_upgrade();
+            remove_filter('query', $broken);
+            $this->assertSame(0, $tried);
             $this->assertEqualsWithDelta(time() + MINUTE_IN_SECONDS, (int) get_option($retry), 5);
-            $this->assertStringContainsString('NOT A QUERY', $logged);
-            $this->assertStringNotContainsString('NOT A LOCK', $logged);
 
             // Then the change is possible.
             $failing = '';

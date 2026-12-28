@@ -283,13 +283,14 @@ final class TwoFactorGate
 
     /**
      * Replace the recovery codes of a confirmed enrolment, which needs a
-     * `code` or `recovery_code`. Returns the same errors as disable().
+     * `code` or `recovery_code`. Returns the same errors as disable(), and
+     * not_enabled when there is no confirmed enrolment.
      *
      * @param  string[]  $codes  The new plain codes.
      */
     public static function replace_recovery_codes(int $user_id, array $input, array $codes): ?string
     {
-        return self::change($user_id, $input, 'two_factor.recovery_codes_failed', static fn ($record, $step) => TwoFactor::is_confirmed($record) && TwoFactor::replace_codes_as_read($record, $codes, $step));
+        return self::change($user_id, $input, 'two_factor.recovery_codes_failed', static fn ($record, $step) => TwoFactor::is_confirmed($record) ? TwoFactor::replace_codes_as_read($record, $codes, $step) : 'not_enabled');
     }
 
     /**
@@ -302,7 +303,8 @@ final class TwoFactorGate
      *
      * @param  string  $refused  The audit action for a refused code.
      * @param  callable  $change  Gets the record or null, and the time step of
-     *                            a TOTP code; false when nothing changed.
+     *                            a TOTP code; false when nothing changed, or
+     *                            an error.
      */
     private static function change(int $user_id, array $input, string $refused, callable $change): ?string
     {
@@ -339,8 +341,9 @@ final class TwoFactorGate
                         return $field;
                     }
                 }
-                if ($change($record, $step)) {
-                    return null;
+                $result = $change($record, $step);
+                if ($result !== false) {
+                    return $result === true ? null : $result;
                 }
             }
         } catch (TwoFactorUnavailable) {

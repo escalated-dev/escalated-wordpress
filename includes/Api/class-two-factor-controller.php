@@ -305,16 +305,13 @@ class Two_Factor_Controller extends Base_Controller
     public function regenerate_recovery_codes($request)
     {
         $user_id = $this->resolve_user_id($request);
-        $record = TwoFactor::confirmed_for_user($user_id);
-
-        if (! $record) {
-            return $this->error('escalated_two_factor_not_enabled', __('Two-factor authentication is not enabled.', 'escalated'), 422);
-        }
-
         $service = new TwoFactorService;
         $recovery_codes = $service->generate_recovery_codes();
 
         $error = TwoFactorGate::replace_recovery_codes($user_id, $this->body_params($request), $recovery_codes);
+        if ($error === 'not_enabled') {
+            return $this->error('escalated_two_factor_not_enabled', __('Two-factor authentication is not enabled.', 'escalated'), 422);
+        }
         if ($error === 'failed') {
             return $this->error('escalated_two_factor_recovery_codes_failed', __('Failed to replace the recovery codes.', 'escalated'), 500);
         }

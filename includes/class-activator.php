@@ -152,7 +152,12 @@ class Activator
         }
     }
 
-    /** Try the two-factor table again when that is due, in one request at a time. */
+    /**
+     * Try the two-factor table again when that is due. Requests can read the
+     * same due time, so the one that moves the time in the settings table on
+     * tries it. That time stays: a request that read the option before it was
+     * removed finds it there.
+     */
     private static function retry_two_factor_table(): void
     {
         if (! self::two_factor_retry_is_due()) {
@@ -160,25 +165,25 @@ class Activator
         }
 
         $db = Escalated::db();
-        $lock = 'escalated-two-factor-'.md5(Models\TwoFactor::table());
-        // Null when the server refuses the function: then go on without it.
-        $suppress = $db->suppress_errors(true);
-        $locked = $db->get_var($db->prepare('SELECT GET_LOCK(%s, 0)', $lock));
-        $db->suppress_errors($suppress);
-        if ($locked === '0') {
-            return;
-        }
-
-        try {
-            // Another request may have tried since this one read the options.
-            wp_cache_delete('alloptions', 'options');
-            if (self::two_factor_retry_is_due()) {
-                self::create_two_factor_table();
-            }
-        } finally {
-            if ($locked !== null) {
-                $db->get_var($db->prepare('SELECT RELEASE_LOCK(%s)', $lock));
-            }
+        $settings = Models\Setting::table();
+        $now = current_time('mysql');
+        // 0 rows when the stored time is still to come, false when it failed.
+        $claimed = $db->query($db->prepare(
+            "INSERT INTO {$settings} (option_key, option_value, created_at, updated_at) VALUES (%s, %d, %s, %s)
+             ON DUPLICATE KEY UPDATE option_value = IF(CAST(option_value AS UNSIGNED) <= %d, VALUES(option_value), option_value)",
+            'two_factor_table_retry_at',
+            time() + MINUTE_IN_SECONDS,
+            $now,
+            $now,
+            time()
+        ));
+        // The options can be out of date when another request tried it.
+        wp_cache_delete('alloptions', 'options');
+        if ($claimed) {
+            self::create_two_factor_table();
+        } elseif ($claimed === false) {
+            // Not in every request until the table can be written to again.
+            update_option(self::TWO_FACTOR_RETRY, time() + MINUTE_IN_SECONDS, true);
         }
     }
 

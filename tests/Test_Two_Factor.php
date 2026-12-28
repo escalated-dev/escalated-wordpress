@@ -846,6 +846,38 @@ class Test_Two_Factor extends WP_UnitTestCase
         $this->assertNull(TwoFactor::for_user($user_id));
     }
 
+    public function test_new_recovery_codes_are_only_for_the_enrolment_that_was_read(): void
+    {
+        $replace = fn (string $token): array => (array) $this->server->dispatch($this->request(
+            'POST', '/escalated/v1/admin/two-factor/recovery-codes', $token, ['recovery_code' => 'AAAA1111-BBBB2222']
+        ))->get_data();
+
+        // The enrolment is replaced by a new one right after it is read.
+        [$user_id, $token] = $this->enrolled_user();
+        $queries = 0;
+        add_filter('query', static function ($query) use (&$queries, $user_id) {
+            if (str_contains($query, TwoFactor::table()) && ++$queries === 2) {
+                TwoFactor::delete_for_user($user_id);
+                TwoFactor::confirm(TwoFactor::find(TwoFactor::create(['user_id' => $user_id, 'secret' => 'SECRETSECRETSECR', 'recovery_codes' => ['NEW']])), 0);
+            }
+
+            return $query;
+        });
+        $this->assertSame('escalated_two_factor_recovery_codes_failed', $replace($token)['code']);
+        $record = TwoFactor::confirmed_for_user($user_id);
+        $this->assertSame(0, (int) $record->attempts);
+        $this->assertNotNull(TwoFactor::recovery_hashes_without($record, 'NEW'));
+
+        // Without a confirmed enrolment there is nothing to replace.
+        [$user_id, $token] = $this->authed_user();
+        $this->assertSame('escalated_two_factor_not_enabled', $replace($token)['code']);
+        TwoFactor::create(['user_id' => $user_id, 'secret' => 'SECRETSECRETSECR', 'recovery_codes' => ['AAAA1111-BBBB2222']]);
+        $this->assertSame('escalated_two_factor_not_enabled', $replace($token)['code']);
+        $record = TwoFactor::pending_for_user($user_id);
+        $this->assertSame(0, (int) $record->attempts);
+        $this->assertNotNull(TwoFactor::recovery_hashes_without($record, 'AAAA1111-BBBB2222'));
+    }
+
     public function test_a_second_confirmation_changes_nothing(): void
     {
         $slice = (int) floor(time() / 30);
