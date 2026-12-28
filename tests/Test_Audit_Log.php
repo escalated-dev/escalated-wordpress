@@ -23,7 +23,6 @@ class Test_Audit_Log extends WP_UnitTestCase
     public function set_up(): void
     {
         parent::set_up();
-        escalated_test_savepoints();
 
         Activator::activate();
 

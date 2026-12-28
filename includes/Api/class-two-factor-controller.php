@@ -15,6 +15,7 @@ use Escalated\Models\AuditLog;
 use Escalated\Models\TwoFactor;
 use Escalated\Services\TwoFactorService;
 use Escalated\Support\TwoFactorGate;
+use Escalated\Support\TwoFactorUnavailable;
 use WP_REST_Request;
 use WP_REST_Server;
 
@@ -43,13 +44,13 @@ class Two_Factor_Controller extends Base_Controller
         register_rest_route($this->namespace, '/'.$this->rest_base, [
             [
                 'methods' => WP_REST_Server::READABLE,
-                'callback' => [$this, 'status'],
+                'callback' => $this->guarded('status'),
                 'permission_callback' => [$this, 'authenticated_check'],
             ],
             // Disable / remove 2FA (a confirmed enrolment needs a code).
             [
                 'methods' => WP_REST_Server::DELETABLE,
-                'callback' => [$this, 'disable'],
+                'callback' => $this->guarded('disable'),
                 'permission_callback' => [$this, 'authenticated_check'],
             ],
         ]);
@@ -58,7 +59,7 @@ class Two_Factor_Controller extends Base_Controller
         register_rest_route($this->namespace, '/'.$this->rest_base.'/setup', [
             [
                 'methods' => WP_REST_Server::CREATABLE,
-                'callback' => [$this, 'setup'],
+                'callback' => $this->guarded('setup'),
                 'permission_callback' => [$this, 'authenticated_check'],
             ],
         ]);
@@ -67,7 +68,7 @@ class Two_Factor_Controller extends Base_Controller
         register_rest_route($this->namespace, '/'.$this->rest_base.'/confirm', [
             [
                 'methods' => WP_REST_Server::CREATABLE,
-                'callback' => [$this, 'confirm'],
+                'callback' => $this->guarded('confirm'),
                 'permission_callback' => [$this, 'authenticated_check'],
                 'args' => [
                     'code' => [
@@ -83,7 +84,7 @@ class Two_Factor_Controller extends Base_Controller
         register_rest_route($this->namespace, '/'.$this->rest_base.'/verify', [
             [
                 'methods' => WP_REST_Server::CREATABLE,
-                'callback' => [$this, 'verify'],
+                'callback' => $this->guarded('verify'),
                 'permission_callback' => [$this, 'authenticated_check'],
                 'args' => [
                     'code' => [
@@ -99,10 +100,22 @@ class Two_Factor_Controller extends Base_Controller
         register_rest_route($this->namespace, '/'.$this->rest_base.'/recovery-codes', [
             [
                 'methods' => WP_REST_Server::CREATABLE,
-                'callback' => [$this, 'regenerate_recovery_codes'],
+                'callback' => $this->guarded('regenerate_recovery_codes'),
                 'permission_callback' => [$this, 'authenticated_check'],
             ],
         ]);
+    }
+
+    /** A route's handler, answering 500 when the enrolment cannot be read or saved. */
+    private function guarded(string $method): \Closure
+    {
+        return function (WP_REST_Request $request) use ($method) {
+            try {
+                return $this->$method($request);
+            } catch (TwoFactorUnavailable) {
+                return $this->error('escalated_two_factor_failed', __('Something went wrong.', 'escalated'), 500);
+            }
+        };
     }
 
     /**

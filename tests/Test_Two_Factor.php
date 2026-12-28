@@ -7,6 +7,7 @@
  */
 
 use Escalated\Models\ApiToken;
+use Escalated\Models\AuditLog;
 use Escalated\Models\TwoFactor;
 use Escalated\Services\TwoFactorService;
 use Escalated\Support\TwoFactorGate;
@@ -18,7 +19,6 @@ class Test_Two_Factor extends WP_UnitTestCase
     public function set_up(): void
     {
         parent::set_up();
-        escalated_test_savepoints();
 
         \Escalated\Activator::activate();
         // The two-factor routes answer 404 while the switch is off.
@@ -513,13 +513,12 @@ class Test_Two_Factor extends WP_UnitTestCase
         }
     }
 
-    public function test_the_attempt_count_is_kept_on_rollback_and_ends_after_a_minute(): void
+    public function test_the_attempt_count_ends_after_a_minute(): void
     {
         global $wpdb;
         [$user_id] = $this->enrolled_user();
         $attempts = static fn (): int => (int) TwoFactor::for_user($user_id)->attempts;
 
-        // A refused code rolls the change back, not the count.
         $this->assertSame('code', TwoFactorGate::disable($user_id, ['code' => 'abcdef']));
         $this->assertSame(1, $attempts());
 
@@ -534,33 +533,121 @@ class Test_Two_Factor extends WP_UnitTestCase
         $this->assertSame(1, $attempts());
     }
 
-    /** @dataProvider failing_queries */
-    public function test_disable_reports_a_failed_query(string $needle): void
+    /** Run a callback while the queries that contain a text fail. */
+    private function while_failing(string $needle, callable $run)
     {
         global $wpdb;
-        [$user_id] = $this->enrolled_user();
         $broken = static fn ($query) => str_contains($query, $needle) ? 'NOT A QUERY' : $query;
-        // Before the savepoint filter, which renames the transaction queries.
-        add_filter('query', $broken, 5);
+        add_filter('query', $broken);
         $suppressed = $wpdb->suppress_errors(true);
         try {
-            $error = TwoFactorGate::disable($user_id, ['recovery_code' => 'AAAA1111-BBBB2222']);
+            return $run();
         } finally {
             $wpdb->suppress_errors($suppressed);
-            remove_filter('query', $broken, 5);
+            remove_filter('query', $broken);
         }
+    }
 
-        $this->assertSame('failed', $error);
-        $this->assertSame(2, TwoFactor::remaining_recovery_codes(TwoFactor::confirmed_for_user($user_id)));
+    /** @dataProvider failing_queries */
+    public function test_a_failed_query_is_an_error_and_not_a_refused_code(string $needle, array $routes, array $fields = ['recovery_code', 'code']): void
+    {
+        foreach ($routes as [$method, $path]) {
+            [$user_id, $token] = $this->enrolled_user();
+            $secret = TwoFactor::secret_of(TwoFactor::for_user($user_id));
+            $code = $this->service()->generate_totp($secret, (int) floor(time() / 30));
+            foreach ($fields as $field) {
+                $value = $field === 'code' ? $code : 'AAAA1111-BBBB2222';
+                // `verify` takes both kinds in `code`.
+                $body = [$path === '/verify' ? 'code' : $field => $value];
+                $response = $this->while_failing($needle, fn () => $this->server->dispatch(
+                    $this->request($method, '/escalated/v1/admin/two-factor'.$path, $token, $body)
+                ));
+                $this->assertSame(500, $response->get_status(), $method.$path.' '.$field);
+            }
+            $record = TwoFactor::confirmed_for_user($user_id);
+            $this->assertNull($record->last_used_step);
+            $this->assertSame(2, TwoFactor::remaining_recovery_codes($record));
+        }
+        foreach (['disable_failed', 'recovery_codes_failed', 'challenge_failed'] as $action) {
+            $this->assertSame(0, AuditLog::count(['action' => 'two_factor.'.$action]));
+        }
     }
 
     public static function failing_queries(): array
     {
+        $table = TwoFactor::table();
+        $verify = ['POST', '/verify'];
+        $replace = ['POST', '/recovery-codes'];
+        $disable = ['DELETE', ''];
+
         return [
-            'start' => ['START TRANSACTION'],
-            'locking read' => ['FOR UPDATE'],
-            'commit' => ['COMMIT'],
+            'read' => ["SELECT * FROM {$table} ", [$verify, $replace, $disable]],
+            'count' => ['SET attempts', [$verify, $replace, $disable]],
+            'recovery codes' => ['SET `recovery_codes`', [$verify, $replace], ['recovery_code']],
+            'time step' => ['SET last_used_step', [$verify], ['code']],
+            'removal' => ["DELETE FROM `{$table}`", [$disable]],
         ];
+    }
+
+    /** Run another request once, just before the change is saved. */
+    private function before_the_change(callable $other): void
+    {
+        $done = false;
+        add_filter('query', static function ($query) use (&$done, $other) {
+            if (! $done && preg_match('/^(DELETE FROM|UPDATE) `'.TwoFactor::table().'`/', $query)) {
+                $done = true;
+                $other();
+            }
+
+            return $query;
+        });
+    }
+
+    public function test_a_change_is_checked_again_when_the_enrolment_changed_after_it_was_read(): void
+    {
+        $changes = [
+            static fn (int $user_id, array $input) => TwoFactorGate::disable($user_id, $input),
+            static fn (int $user_id, array $input) => TwoFactorGate::replace_recovery_codes($user_id, $input, ['NEW']),
+        ];
+        foreach ($changes as $change) {
+            // The same TOTP code passes the challenge first.
+            [$user_id] = $this->enrolled_user();
+            $record = TwoFactor::for_user($user_id);
+            $code = $this->service()->generate_totp(TwoFactor::secret_of($record), (int) floor(time() / 30));
+            $this->before_the_change(fn () => $this->assertTrue($this->service()->verify_and_consume($record, $code)));
+            $this->assertSame('code', $change($user_id, ['code' => $code]));
+            $this->assertSame(2, TwoFactor::remaining_recovery_codes(TwoFactor::confirmed_for_user($user_id)));
+
+            // The same recovery code does.
+            [$user_id] = $this->enrolled_user();
+            $id = TwoFactor::for_user($user_id)->id;
+            $this->before_the_change(fn () => $this->assertTrue(TwoFactor::consume_recovery_code($id, 'AAAA1111-BBBB2222')));
+            $this->assertSame('recovery_code', $change($user_id, ['recovery_code' => 'AAAA1111-BBBB2222']));
+            $this->assertSame(1, TwoFactor::remaining_recovery_codes(TwoFactor::confirmed_for_user($user_id)));
+
+            // Another code was used: this one is still valid.
+            [$user_id] = $this->enrolled_user();
+            $id = TwoFactor::for_user($user_id)->id;
+            $this->before_the_change(fn () => $this->assertTrue(TwoFactor::consume_recovery_code($id, 'CCCC3333-DDDD4444')));
+            $this->assertNull($change($user_id, ['recovery_code' => 'AAAA1111-BBBB2222']));
+        }
+
+        // An unfinished setup is confirmed: it needs a code now.
+        [$user_id] = $this->authed_user();
+        $id = TwoFactor::create(['user_id' => $user_id, 'secret' => $this->service()->generate_secret(), 'recovery_codes' => []]);
+        $this->before_the_change(static fn () => TwoFactor::confirm($id));
+        $this->assertSame('code', TwoFactorGate::disable($user_id, []));
+        $this->assertNotNull(TwoFactor::confirmed_for_user($user_id));
+    }
+
+    public function test_replacing_the_recovery_codes_uses_up_the_code(): void
+    {
+        [$user_id] = $this->enrolled_user();
+        $secret = TwoFactor::secret_of(TwoFactor::for_user($user_id));
+        $input = ['code' => $this->service()->generate_totp($secret, (int) floor(time() / 30))];
+
+        $this->assertNull(TwoFactorGate::replace_recovery_codes($user_id, $input, ['NEW']));
+        $this->assertSame('code', TwoFactorGate::disable($user_id, $input));
     }
 
     public function test_disable_removes_an_unfinished_setup_without_a_code(): void

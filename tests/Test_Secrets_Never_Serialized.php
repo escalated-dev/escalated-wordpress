@@ -34,7 +34,6 @@ class Test_Secrets_Never_Serialized extends WP_UnitTestCase
     public function set_up(): void
     {
         parent::set_up();
-        escalated_test_savepoints();
 
         \Escalated\Activator::activate();
 

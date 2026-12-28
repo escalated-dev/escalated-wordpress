@@ -7,7 +7,7 @@
  * the Escalated screens.
  *
  * @var string $action The URL the form posts to.
- * @var string $error Error key: code, recovery_code or throttled.
+ * @var string $error Error key: code, recovery_code, throttled or failed.
  */
 if (! defined('ABSPATH')) {
     exit;
@@ -23,6 +23,7 @@ if (! defined('ABSPATH')) {
                 'code' => __('That code is not valid.', 'escalated'),
                 'recovery_code' => __('That recovery code is not valid.', 'escalated'),
                 'throttled' => __('Too many attempts. Wait a minute and try again.', 'escalated'),
+                'failed' => __('Something went wrong.', 'escalated'),
             ];
         echo esc_html($errors[$error] ?? $errors['code']);
         ?>

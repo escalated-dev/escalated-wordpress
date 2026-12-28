@@ -69,23 +69,30 @@ class TwoFactorService
      */
     public function verify_and_consume(object $record, string $code): bool
     {
-        $code = preg_replace('/\s+/', '', $code) ?? '';
-        if (! preg_match('/^\d{6}$/', $code)) {
-            return false;
-        }
-
-        $last = isset($record->last_used_step) && $record->last_used_step !== null ? (int) $record->last_used_step : 0;
-        $step = $this->google2fa->verifyKeyNewer(\Escalated\Models\TwoFactor::secret_of($record), $code, $last, self::WINDOW);
-        if (! is_int($step) || $step <= $last) {
-            return false;
-        }
-
-        if (! \Escalated\Models\TwoFactor::claim_step((int) $record->id, $step)) {
+        $step = $this->accepted_step($record, $code);
+        if ($step === null || ! \Escalated\Models\TwoFactor::claim_step((int) $record->id, $step)) {
             return false;
         }
         $record->last_used_step = $step;
 
         return true;
+    }
+
+    /**
+     * The time step of a code that is valid for the enrolment and later than
+     * the last one used, or null. Nothing is recorded.
+     */
+    public function accepted_step(object $record, string $code): ?int
+    {
+        $code = preg_replace('/\s+/', '', $code) ?? '';
+        if (! preg_match('/^\d{6}$/', $code)) {
+            return null;
+        }
+
+        $last = isset($record->last_used_step) && $record->last_used_step !== null ? (int) $record->last_used_step : 0;
+        $step = $this->google2fa->verifyKeyNewer(\Escalated\Models\TwoFactor::secret_of($record), $code, $last, self::WINDOW);
+
+        return is_int($step) && $step > $last ? $step : null;
     }
 
     /**

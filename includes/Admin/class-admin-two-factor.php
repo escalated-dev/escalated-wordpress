@@ -9,6 +9,7 @@ use Escalated\Services\TicketAccess;
 use Escalated\Services\TwoFactorService;
 use Escalated\Support\AccessFeatures;
 use Escalated\Support\TwoFactorGate;
+use Escalated\Support\TwoFactorUnavailable;
 
 /**
  * The two-factor screens, only while two-factor is switched on
@@ -43,7 +44,11 @@ class Admin_Two_Factor
             wp_die(esc_html__('Permission denied.', 'escalated'), 403);
         }
 
-        $record = TwoFactor::for_user($user_id);
+        try {
+            $record = TwoFactor::for_user($user_id);
+        } catch (TwoFactorUnavailable) {
+            wp_die(esc_html__('Something went wrong.', 'escalated'), 500);
+        }
         $enabled = TwoFactor::is_confirmed($record);
         $pending = $record !== null && ! $enabled;
         $required = TwoFactorGate::required();
@@ -66,6 +71,12 @@ class Admin_Two_Factor
         self::require_enabled();
         $action = admin_url('admin.php?page='.TwoFactorGate::CHALLENGE_PAGE);
         $error = isset($_GET['error']) ? sanitize_key(wp_unslash($_GET['error'])) : '';
+        try {
+            TwoFactor::confirmed_for_user(get_current_user_id());
+        } catch (TwoFactorUnavailable) {
+            // Also sends users without an enrolment here (TwoFactorGate::denial).
+            $error = 'failed';
+        }
 
         include ESCALATED_PLUGIN_DIR.'templates/admin/two-factor-challenge.php';
     }
@@ -106,6 +117,16 @@ class Admin_Two_Factor
      * @return array{ok: bool, message?: string, error?: string}
      */
     public static function apply(string $action, int $user_id, array $input): array
+    {
+        try {
+            return self::perform($action, $user_id, $input);
+        } catch (TwoFactorUnavailable) {
+            return ['ok' => false, 'error' => 'failed'];
+        }
+    }
+
+    /** @return array{ok: bool, message?: string, error?: string} */
+    private static function perform(string $action, int $user_id, array $input): array
     {
         $service = new TwoFactorService;
 
@@ -173,6 +194,15 @@ class Admin_Two_Factor
     public static function verify(int $user_id, array $input): string
     {
         $back = admin_url('admin.php?page='.TwoFactorGate::CHALLENGE_PAGE);
+        try {
+            return self::challenge($user_id, $input, $back);
+        } catch (TwoFactorUnavailable) {
+            return add_query_arg('error', 'failed', $back);
+        }
+    }
+
+    private static function challenge(int $user_id, array $input, string $back): string
+    {
         $record = TwoFactor::confirmed_for_user($user_id);
         if (! $record) {
             return TwoFactorGate::take_intended($user_id);

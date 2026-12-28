@@ -22,7 +22,6 @@ class Test_Two_Factor_Enforcement extends WP_UnitTestCase
     public function set_up(): void
     {
         parent::set_up();
-        escalated_test_savepoints();
         \Escalated\Activator::activate();
         global $wp_rest_server;
         $this->server = $wp_rest_server = new WP_REST_Server;
@@ -304,6 +303,83 @@ class Test_Two_Factor_Enforcement extends WP_UnitTestCase
 
         $this->assertTrue(Admin_Two_Factor::apply('disable', $agent, ['recovery_code' => strtolower($codes[0])])['ok']);
         $this->assertNull(TwoFactor::for_user($agent));
+    }
+
+    public function test_a_failed_read_lets_in_only_a_session_that_passed_the_challenge(): void
+    {
+        global $wpdb;
+        $agent = $this->factory->user->create(['role' => 'escalated_agent']);
+        [$secret] = $this->enrol($agent);
+        $unenrolled = $this->factory->user->create(['role' => 'escalated_agent']);
+        $broken = static fn ($query) => str_contains($query, 'FROM '.TwoFactor::table()) ? 'NOT A QUERY' : $query;
+        $suppressed = $wpdb->suppress_errors(true);
+        $challenge = admin_url('admin.php?page='.TwoFactorGate::CHALLENGE_PAGE);
+
+        // Two-factor off: nothing is read.
+        $this->login($agent);
+        add_filter('query', $broken);
+        $this->assertNull($this->visit('escalated'));
+
+        $this->on();
+        foreach ([$agent, $unenrolled] as $user_id) {
+            $this->login($user_id);
+            $this->assertSame($challenge, $this->visit('escalated'));
+            $this->assertSame($challenge, $this->visit(TwoFactorGate::ENROL_PAGE));
+            $this->assertSame(403, $this->rest_as_cookie('GET', 'admin/kb/articles')->get_status());
+
+            // No loop, and no pass: the challenge says that something failed.
+            $this->assertNull($this->visit(TwoFactorGate::CHALLENGE_PAGE));
+            ob_start();
+            (new Admin_Two_Factor)->render_challenge();
+            $this->assertStringContainsString('Something went wrong.', ob_get_clean());
+            $this->assertSame(add_query_arg('error', 'failed', $challenge), Admin_Two_Factor::verify($user_id, ['code' => $this->code($secret)]));
+            $this->assertFalse(TwoFactorGate::passed($user_id));
+            foreach (['setup', 'confirm', 'disable'] as $action) {
+                $this->assertSame('failed', Admin_Two_Factor::apply($action, $user_id, ['code' => $this->code($secret)])['error']);
+            }
+        }
+
+        // Reads work again.
+        remove_filter('query', $broken);
+        $this->assertNull($this->visit('escalated'), 'the unenrolled user goes on');
+        $this->login($agent);
+        $this->assertStringNotContainsString('error=', Admin_Two_Factor::verify($agent, ['code' => $this->code($secret)]));
+
+        // A session that has passed is not interrupted.
+        add_filter('query', $broken);
+        $this->assertNull($this->visit('escalated'));
+        remove_filter('query', $broken);
+        $wpdb->suppress_errors($suppressed);
+    }
+
+    /** @dataProvider failing_writes */
+    public function test_the_challenge_reports_a_failed_write(string $needle, string $field): void
+    {
+        global $wpdb;
+        $this->on();
+        $agent = $this->factory->user->create(['role' => 'escalated_agent']);
+        [$secret, $codes] = $this->enrol($agent);
+        $this->login($agent);
+        $value = $field === 'code' ? $this->code($secret) : $codes[0];
+        $broken = static fn ($query) => str_contains($query, $needle) ? 'NOT A QUERY' : $query;
+        add_filter('query', $broken);
+        $suppressed = $wpdb->suppress_errors(true);
+        $this->assertStringContainsString('error=failed', Admin_Two_Factor::verify($agent, [$field => $value]));
+        $wpdb->suppress_errors($suppressed);
+        remove_filter('query', $broken);
+        $this->assertFalse(TwoFactorGate::passed($agent));
+        $this->assertSame(0, \Escalated\Models\AuditLog::count(['action' => 'two_factor.challenge_failed']));
+
+        $this->assertStringNotContainsString('error=', Admin_Two_Factor::verify($agent, [$field => $value]));
+    }
+
+    public static function failing_writes(): array
+    {
+        return [
+            'count' => ['SET attempts', 'code'],
+            'time step' => ['SET last_used_step', 'code'],
+            'recovery code' => ['SET `recovery_codes`', 'recovery_code'],
+        ];
     }
 
     public function test_required_two_factor_sends_unenrolled_staff_to_enrol(): void

@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file.
 
 - Turning two-factor off needs an authenticator or recovery code, on the Two-Factor screen and in `DELETE admin/two-factor`. So does replacing the recovery codes with `POST admin/two-factor/recovery-codes`. Both, and `POST admin/two-factor/verify`, share the challenge's limit of five attempts a minute.
 - A recovery code can be used only once, also by two sign-ins at the same moment.
+- When the database cannot say whether a staff user has two-factor, only a session that has passed the challenge goes on. Such an error is reported as one, not as a wrong code or too many attempts.
 - Update the bundled phpseclib to 3.0.60 and Guzzle to 8.8.1 (with guzzlehttp/psr7 3.7.0). phpseclib 3.0.59, pulled in for SAML through onelogin/php-saml and xmlseclibs, trusted certificates fetched through AIA caIssuers without CA or validity checks and had several denial-of-service bugs. Guzzle 8.7.0 could use a request's `Proxy` header as the HTTP proxy. Both ship in the plugin ZIP's `vendor/`.
 
 ### Fixed

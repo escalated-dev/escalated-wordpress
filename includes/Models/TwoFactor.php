@@ -3,6 +3,7 @@
 namespace Escalated\Models;
 
 use Escalated\Escalated;
+use Escalated\Support\TwoFactorUnavailable;
 
 /**
  * Per-user two-factor authentication record.
@@ -32,6 +33,36 @@ class TwoFactor
     }
 
     /**
+     * The first row of a prepared query, or null when there is none.
+     * get_row() also answers null for a query that failed.
+     *
+     * @throws TwoFactorUnavailable
+     */
+    private static function row(string $query): ?object
+    {
+        $wpdb = \Escalated\Escalated::db();
+        self::written($wpdb->query($query));
+
+        return $wpdb->last_result[0] ?? null;
+    }
+
+    /**
+     * The result of a query, unless it failed.
+     *
+     * @param  int|bool  $result
+     *
+     * @throws TwoFactorUnavailable
+     */
+    private static function written($result): int
+    {
+        if ($result === false) {
+            throw new TwoFactorUnavailable('The two-factor enrolment could not be read or saved.');
+        }
+
+        return (int) $result;
+    }
+
+    /**
      * Find a record by ID.
      *
      * @param  int  $id
@@ -42,7 +73,7 @@ class TwoFactor
         $wpdb = \Escalated\Escalated::db();
         $table = static::table();
 
-        return $wpdb->get_row(
+        return static::row(
             $wpdb->prepare("SELECT * FROM {$table} WHERE id = %d", $id)
         );
     }
@@ -51,16 +82,15 @@ class TwoFactor
      * Get the (single) two-factor record for a user, if any.
      *
      * @param  int  $user_id
-     * @param  bool  $lock  Lock the row until the transaction ends.
      * @return object|null
      */
-    public static function for_user($user_id, $lock = false)
+    public static function for_user($user_id)
     {
         $wpdb = \Escalated\Escalated::db();
         $table = static::table();
 
-        return $wpdb->get_row(
-            $wpdb->prepare("SELECT * FROM {$table} WHERE user_id = %d".($lock ? ' FOR UPDATE' : ''), (int) $user_id)
+        return static::row(
+            $wpdb->prepare("SELECT * FROM {$table} WHERE user_id = %d", (int) $user_id)
         );
     }
 
@@ -75,7 +105,7 @@ class TwoFactor
         $wpdb = \Escalated\Escalated::db();
         $table = static::table();
 
-        return $wpdb->get_row(
+        return static::row(
             $wpdb->prepare(
                 "SELECT * FROM {$table} WHERE user_id = %d AND confirmed_at IS NULL",
                 (int) $user_id
@@ -94,7 +124,7 @@ class TwoFactor
         $wpdb = \Escalated\Escalated::db();
         $table = static::table();
 
-        return $wpdb->get_row(
+        return static::row(
             $wpdb->prepare(
                 "SELECT * FROM {$table} WHERE user_id = %d AND confirmed_at IS NOT NULL",
                 (int) $user_id
@@ -264,27 +294,75 @@ class TwoFactor
             return false;
         }
 
-        $hashes = static::decode_recovery_hashes($record->recovery_codes);
-        $target = static::hash_recovery_code($plain_code);
-
-        $index = array_search($target, $hashes, true);
-
-        if ($index === false) {
+        $hashes = static::recovery_hashes_without($record, $plain_code);
+        if ($hashes === null) {
             return false;
         }
 
-        unset($hashes[$index]);
-
         $wpdb = \Escalated\Escalated::db();
 
-        return $wpdb->update(
+        return self::written($wpdb->update(
             static::table(),
             [
-                'recovery_codes' => wp_json_encode(array_values($hashes)),
+                'recovery_codes' => wp_json_encode($hashes),
                 'updated_at' => current_time('mysql'),
             ],
             ['id' => (int) $id, 'recovery_codes' => $record->recovery_codes]
-        ) === 1;
+        )) === 1;
+    }
+
+    /**
+     * The stored hashes without a recovery code, or null when it is not one
+     * of them. Nothing is saved.
+     *
+     * @return string[]|null
+     */
+    public static function recovery_hashes_without(object $record, string $plain_code): ?array
+    {
+        $hashes = static::decode_recovery_hashes($record->recovery_codes);
+        $index = array_search(static::hash_recovery_code($plain_code), $hashes, true);
+        if ($index === false) {
+            return null;
+        }
+        unset($hashes[$index]);
+
+        return array_values($hashes);
+    }
+
+    /**
+     * Delete a record only if it is still as it was read: false when a code
+     * was used, or a setup confirmed, since. One statement, so it needs no
+     * transaction.
+     */
+    public static function delete_as_read(object $record): bool
+    {
+        return self::written(\Escalated\Escalated::db()->delete(static::table(), static::as_read($record))) === 1;
+    }
+
+    /**
+     * Replace the recovery codes only if the record is still as it was read,
+     * and record the time step of the code that allowed it, if any.
+     *
+     * @param  string[]  $codes  The new plain codes.
+     */
+    public static function replace_codes_as_read(object $record, array $codes, ?int $step): bool
+    {
+        return self::written(\Escalated\Escalated::db()->update(static::table(), [
+            'recovery_codes' => static::encode_recovery_codes($codes),
+            'last_used_step' => $step ?? $record->last_used_step,
+            'updated_at' => current_time('mysql'),
+        ], static::as_read($record))) === 1;
+    }
+
+    /** What using a code or confirming a setup changes. */
+    private static function as_read(object $record): array
+    {
+        return [
+            'id' => (int) $record->id,
+            'confirmed_at' => $record->confirmed_at,
+            'last_used_step' => $record->last_used_step,
+            'recovery_codes' => $record->recovery_codes,
+        ];
     }
 
     /**
@@ -296,13 +374,13 @@ class TwoFactor
         $wpdb = \Escalated\Escalated::db();
         $table = static::table();
 
-        $updated = $wpdb->query($wpdb->prepare(
+        $updated = self::written($wpdb->query($wpdb->prepare(
             "UPDATE {$table} SET last_used_step = %d, updated_at = %s WHERE id = %d AND (last_used_step IS NULL OR last_used_step < %d)",
             $step,
             current_time('mysql'),
             $id,
             $step
-        ));
+        )));
 
         return $updated === 1;
     }
@@ -315,27 +393,30 @@ class TwoFactor
      */
     public static function count_attempt(int $user_id, int $limit, int $window): bool
     {
+        $record = static::for_user($user_id);
+        if ($record === null) {
+            return true;
+        }
         $wpdb = \Escalated\Escalated::db();
         $table = static::table();
         $now = time();
 
-        $counted = $wpdb->query($wpdb->prepare(
+        $counted = self::written($wpdb->query($wpdb->prepare(
             "UPDATE {$table}
              SET attempts = CASE WHEN attempts_reset_at > %d THEN attempts + 1 ELSE 1 END,
                  attempts_reset_at = CASE WHEN attempts_reset_at > %d THEN attempts_reset_at ELSE %d END
-             WHERE user_id = %d AND (attempts_reset_at <= %d OR attempts < %d)",
+             WHERE id = %d AND (attempts_reset_at <= %d OR attempts < %d)",
             $now,
             $now,
             $now + $window,
-            $user_id,
+            // By id, as every other write: updating by user_id can deadlock
+            // with a removal.
+            (int) $record->id,
             $now,
             $limit
-        ));
-        if ($counted === false) {
-            return false;
-        }
+        )));
 
-        return $counted === 1 || (static::for_user($user_id) === null && $wpdb->last_error === '');
+        return $counted === 1 || static::for_user($user_id) === null;
     }
 
     /**

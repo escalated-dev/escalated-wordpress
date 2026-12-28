@@ -2,7 +2,6 @@
 
 namespace Escalated\Support;
 
-use Escalated\Escalated;
 use Escalated\Models\AuditLog;
 use Escalated\Models\Setting;
 use Escalated\Models\TwoFactor;
@@ -168,10 +167,17 @@ final class TwoFactorGate
 
     /**
      * Where the user must go first (the challenge or enrolment page), or null.
+     * An enrolment that cannot be read counts as one, so only a session that
+     * has passed the challenge goes on.
      */
     public static function denial(int $user_id, bool $on_enrolment_page): ?string
     {
-        if (TwoFactor::confirmed_for_user($user_id)) {
+        try {
+            $challenged = TwoFactor::confirmed_for_user($user_id) !== null;
+        } catch (TwoFactorUnavailable) {
+            $challenged = true;
+        }
+        if ($challenged) {
             return self::passed($user_id) ? null : self::CHALLENGE_PAGE;
         }
         if (! $on_enrolment_page && self::required() && TicketAccess::is_staff($user_id)) {
@@ -213,7 +219,11 @@ final class TwoFactorGate
         return ['code', ''];
     }
 
-    /** Use up a submitted code: true when it is valid for the enrolment. */
+    /**
+     * Use up a submitted code: true when it is valid for the enrolment.
+     *
+     * @throws TwoFactorUnavailable
+     */
     public static function consume_code(object $record, string $field, string $value): bool
     {
         if ($value === '') {
@@ -234,7 +244,7 @@ final class TwoFactorGate
      */
     public static function disable(int $user_id, array $input): ?string
     {
-        return self::change($user_id, $input, 'two_factor.disable_failed', static fn ($record) => $record === null || TwoFactor::delete($record->id));
+        return self::change($user_id, $input, 'two_factor.disable_failed', static fn ($record) => $record === null || TwoFactor::delete_as_read($record));
     }
 
     /**
@@ -245,58 +255,61 @@ final class TwoFactorGate
      */
     public static function replace_recovery_codes(int $user_id, array $input, array $codes): ?string
     {
-        return self::change($user_id, $input, 'two_factor.recovery_codes_failed', static fn ($record) => TwoFactor::is_confirmed($record) && TwoFactor::update($record->id, ['recovery_codes' => $codes]));
+        return self::change($user_id, $input, 'two_factor.recovery_codes_failed', static fn ($record, $step) => TwoFactor::is_confirmed($record) && TwoFactor::replace_codes_as_read($record, $codes, $step));
     }
 
     /**
-     * Change a user's enrolment, after using up a submitted code when it is
-     * confirmed.
+     * Change a user's enrolment, with a valid code when it is confirmed. The
+     * code is checked but not recorded: the change happens in one statement
+     * and only if the enrolment is still as it was read, so a code used, or a
+     * setup confirmed, at the same moment is checked again.
      *
      * @param  string  $refused  The audit action for a refused code.
-     * @param  callable  $change  Gets the locked record or null; false when it fails.
+     * @param  callable  $change  Gets the record or null, and the time step of
+     *                            a TOTP code; false when nothing changed.
      */
     private static function change(int $user_id, array $input, string $refused, callable $change): ?string
     {
-        // Counted before the transaction, which may roll back.
-        if (! self::allow_attempt($user_id)) {
-            return 'throttled';
-        }
-        [$field, $value] = self::submitted_code($input);
-
-        // One transaction, so a code is not used up when the change fails.
-        $wpdb = Escalated::db();
-        if ($wpdb->query('START TRANSACTION') === false) {
-            return 'failed';
-        }
-        $error = 'failed';
         try {
-            // Locked: an unfinished setup may be confirmed at this moment.
-            $record = TwoFactor::for_user($user_id, true);
-            if ($wpdb->last_error !== '') {
-                // No row and a failed query both read as null.
-                $error = 'failed';
-            } elseif (TwoFactor::is_confirmed($record) && ! self::consume_code($record, $field, $value)) {
-                $error = $field;
-            } elseif ($change($record)) {
-                $error = null;
+            if (! self::allow_attempt($user_id)) {
+                return 'throttled';
             }
-            if ($error === null && $wpdb->query('COMMIT') === false) {
-                $error = 'failed';
+            [$field, $value] = self::submitted_code($input);
+
+            for ($try = 0; $try < 3; $try++) {
+                $record = TwoFactor::for_user($user_id);
+                $step = null;
+                if (TwoFactor::is_confirmed($record)) {
+                    if ($field === 'code') {
+                        $step = (new TwoFactorService)->accepted_step($record, $value);
+                        $valid = $step !== null;
+                    } else {
+                        $valid = TwoFactor::recovery_hashes_without($record, $value) !== null;
+                    }
+                    if (! $valid) {
+                        if ($value !== '') {
+                            AuditLog::record($refused, 'User', $user_id, null, null, $user_id);
+                        }
+
+                        return $field;
+                    }
+                }
+                if ($change($record, $step)) {
+                    return null;
+                }
             }
-        } finally {
-            if ($error !== null) {
-                $wpdb->query('ROLLBACK');
-            }
+        } catch (TwoFactorUnavailable) {
+            // Answered like a change that did not happen.
         }
 
-        if ($error === $field && $value !== '') {
-            AuditLog::record($refused, 'User', $user_id, null, null, $user_id);
-        }
-
-        return $error;
+        return 'failed';
     }
 
-    /** Count an attempt with a code: false past ATTEMPTS_PER_MINUTE a minute. */
+    /**
+     * Count an attempt with a code: false past ATTEMPTS_PER_MINUTE a minute.
+     *
+     * @throws TwoFactorUnavailable when it cannot be counted.
+     */
     public static function allow_attempt(int $user_id): bool
     {
         return TwoFactor::count_attempt($user_id, self::ATTEMPTS_PER_MINUTE, MINUTE_IN_SECONDS);
