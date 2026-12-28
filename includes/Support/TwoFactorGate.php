@@ -295,18 +295,20 @@ final class TwoFactorGate
     private static function change(int $user_id, array $input, string $refused, callable $change): ?string
     {
         try {
-            if (! self::allow_attempt($user_id)) {
+            $record = TwoFactor::for_user($user_id);
+            $id = $record?->id;
+            if ($record !== null && ! self::allow_attempt($record)) {
                 return 'throttled';
             }
             [$field, $value] = self::submitted_code($input);
 
-            $id = null;
             for ($try = 0; $try < 3; $try++) {
-                $record = TwoFactor::for_user($user_id);
-                if ($try > 0 && $record !== null && $record->id !== $id) {
-                    break;
+                if ($try > 0) {
+                    $record = TwoFactor::for_user($user_id);
+                    if ($record !== null && $record->id !== $id) {
+                        break;
+                    }
                 }
-                $id = $record?->id;
                 $step = null;
                 if (TwoFactor::is_confirmed($record)) {
                     if ($field === 'code') {
@@ -335,12 +337,13 @@ final class TwoFactorGate
     }
 
     /**
-     * Count an attempt with a code: false past ATTEMPTS_PER_MINUTE a minute.
+     * Count an attempt with a code for an enrolment: false past
+     * ATTEMPTS_PER_MINUTE a minute.
      *
      * @throws TwoFactorUnavailable when it cannot be counted.
      */
-    public static function allow_attempt(int $user_id): bool
+    public static function allow_attempt(object $record): bool
     {
-        return TwoFactor::count_attempt($user_id, self::ATTEMPTS_PER_MINUTE, MINUTE_IN_SECONDS);
+        return TwoFactor::count_attempt($record, self::ATTEMPTS_PER_MINUTE, MINUTE_IN_SECONDS);
     }
 }

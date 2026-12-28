@@ -402,15 +402,11 @@ class TwoFactor
     /**
      * Count an attempt with a code: false past `$limit` attempts in `$window`
      * seconds. The count is on the enrolment's row and changes in one
-     * statement, so simultaneous requests cannot exceed the limit. A user
-     * without a row has no code to try and is not limited.
+     * statement, so simultaneous requests cannot exceed the limit. A row that
+     * is gone has no code to try and is not limited.
      */
-    public static function count_attempt(int $user_id, int $limit, int $window): bool
+    public static function count_attempt(object $record, int $limit, int $window): bool
     {
-        $record = static::for_user($user_id);
-        if ($record === null) {
-            return true;
-        }
         $wpdb = \Escalated\Escalated::db();
         $table = static::table();
         $now = time();
@@ -430,7 +426,7 @@ class TwoFactor
             $limit
         )));
 
-        return $counted === 1 || static::for_user($user_id) === null;
+        return $counted === 1 || static::find($record->id) === null;
     }
 
     /**

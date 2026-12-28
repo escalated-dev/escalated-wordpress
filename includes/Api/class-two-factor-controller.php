@@ -264,7 +264,7 @@ class Two_Factor_Controller extends Base_Controller
             return $this->error('escalated_two_factor_not_enabled', __('Two-factor authentication is not enabled.', 'escalated'), 422);
         }
 
-        if (! TwoFactorGate::allow_attempt($user_id)) {
+        if (! TwoFactorGate::allow_attempt($record)) {
             return $this->code_error('throttled');
         }
 

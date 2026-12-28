@@ -207,7 +207,7 @@ class Admin_Two_Factor
         if (! $record) {
             return TwoFactorGate::take_intended($user_id);
         }
-        if (! TwoFactorGate::allow_attempt($user_id)) {
+        if (! TwoFactorGate::allow_attempt($record)) {
             return add_query_arg('error', 'throttled', $back);
         }
 

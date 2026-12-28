@@ -574,19 +574,20 @@ class Test_Two_Factor extends WP_UnitTestCase
     {
         global $wpdb;
         [$user_id] = $this->enrolled_user();
+        $record = TwoFactor::for_user($user_id);
         $attempts = static fn (): int => (int) TwoFactor::for_user($user_id)->attempts;
 
         $this->assertSame('code', TwoFactorGate::disable($user_id, ['code' => 'abcdef']));
         $this->assertSame(1, $attempts());
 
         for ($i = 2; $i <= TwoFactorGate::ATTEMPTS_PER_MINUTE; $i++) {
-            $this->assertTrue(TwoFactorGate::allow_attempt($user_id));
+            $this->assertTrue(TwoFactorGate::allow_attempt($record));
         }
-        $this->assertFalse(TwoFactorGate::allow_attempt($user_id));
+        $this->assertFalse(TwoFactorGate::allow_attempt($record));
         $this->assertSame(TwoFactorGate::ATTEMPTS_PER_MINUTE, $attempts());
 
         $wpdb->update(TwoFactor::table(), ['attempts_reset_at' => time()], ['user_id' => $user_id]);
-        $this->assertTrue(TwoFactorGate::allow_attempt($user_id));
+        $this->assertTrue(TwoFactorGate::allow_attempt($record));
         $this->assertSame(1, $attempts());
     }
 
@@ -646,12 +647,15 @@ class Test_Two_Factor extends WP_UnitTestCase
         ];
     }
 
+    /** The queries that save a change. */
+    private const CHANGE = '/^(DELETE FROM|UPDATE) `\w*two_factors`/';
+
     /** Run another request once, just before the change is saved. */
-    private function before_the_change(callable $other): void
+    private function before_the_change(callable $other, string $before = self::CHANGE): void
     {
         $done = false;
-        add_filter('query', static function ($query) use (&$done, $other) {
-            if (! $done && preg_match('/^(DELETE FROM|UPDATE) `'.TwoFactor::table().'`/', $query)) {
+        add_filter('query', static function ($query) use (&$done, $other, $before) {
+            if (! $done && preg_match($before, $query)) {
                 $done = true;
                 $other();
             }
@@ -696,17 +700,20 @@ class Test_Two_Factor extends WP_UnitTestCase
         $this->assertSame('code', TwoFactorGate::disable($user_id, []));
         $this->assertNotNull(TwoFactor::confirmed_for_user($user_id));
 
-        // It is replaced by a new one, which stays, or removed.
+        // It is replaced by a new one, which stays: before the attempt is
+        // counted, and before the removal.
         [$user_id] = $this->authed_user();
         $setup = ['user_id' => $user_id, 'secret' => $this->service()->generate_secret(), 'recovery_codes' => []];
-        $id = TwoFactor::create($setup);
-        $new = null;
-        $this->before_the_change(static function () use ($id, $setup, &$new): void {
-            TwoFactor::delete($id);
-            $new = TwoFactor::create($setup);
-        });
-        $this->assertSame('failed', TwoFactorGate::disable($user_id, []));
-        $this->assertSame((int) $new, (int) TwoFactor::for_user($user_id)?->id);
+        $new = TwoFactor::create($setup);
+        foreach (['/^UPDATE '.TwoFactor::table().'\s+SET attempts/', self::CHANGE] as $before) {
+            $this->before_the_change(static function () use ($setup, &$new): void {
+                TwoFactor::delete($new);
+                $new = TwoFactor::create($setup);
+            }, $before);
+            $this->assertSame('failed', TwoFactorGate::disable($user_id, []));
+            $this->assertSame((int) $new, (int) TwoFactor::for_user($user_id)?->id);
+        }
+        // Or it is removed.
         $this->before_the_change(static fn () => TwoFactor::delete($new));
         $this->assertNull(TwoFactorGate::disable($user_id, []));
         $this->assertNull(TwoFactor::for_user($user_id));
