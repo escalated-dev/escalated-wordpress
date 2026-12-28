@@ -279,8 +279,7 @@ class TwoFactor
      *
      * If the code matches a stored hash it is removed from the set and the
      * record persisted, returning true. Otherwise returns false and the set
-     * is left untouched. The update is conditional on the codes just read,
-     * so two requests racing with one code cannot both pass.
+     * is left untouched.
      *
      * @param  int  $id
      * @param  string  $plain_code
@@ -288,27 +287,42 @@ class TwoFactor
      */
     public static function consume_recovery_code($id, $plain_code)
     {
-        $record = static::find($id);
+        return static::use_recovery_code((int) $id, (string) $plain_code) !== null;
+    }
 
-        if (! $record) {
-            return false;
-        }
-
-        $hashes = static::recovery_hashes_without($record, $plain_code);
-        if ($hashes === null) {
-            return false;
-        }
-
+    /**
+     * consume_recovery_code(), returning how many codes are left, or null for
+     * a code that is not valid. The update is conditional on the codes just
+     * read, so two requests racing with one code cannot both pass. When
+     * another code was used in between, this one is tried again.
+     *
+     * @throws TwoFactorUnavailable
+     */
+    public static function use_recovery_code(int $id, string $plain_code): ?int
+    {
         $wpdb = \Escalated\Escalated::db();
 
-        return self::written($wpdb->update(
-            static::table(),
-            [
-                'recovery_codes' => wp_json_encode($hashes),
-                'updated_at' => current_time('mysql'),
-            ],
-            ['id' => (int) $id, 'recovery_codes' => $record->recovery_codes]
-        )) === 1;
+        for ($try = 0; $try < 3; $try++) {
+            $record = static::find($id);
+            $hashes = $record ? static::recovery_hashes_without($record, $plain_code) : null;
+            if ($hashes === null) {
+                return null;
+            }
+
+            $updated = self::written($wpdb->update(
+                static::table(),
+                [
+                    'recovery_codes' => wp_json_encode($hashes),
+                    'updated_at' => current_time('mysql'),
+                ],
+                ['id' => $id, 'recovery_codes' => $record->recovery_codes]
+            ));
+            if ($updated === 1) {
+                return count($hashes);
+            }
+        }
+
+        throw new TwoFactorUnavailable('The recovery codes kept changing.');
     }
 
     /**

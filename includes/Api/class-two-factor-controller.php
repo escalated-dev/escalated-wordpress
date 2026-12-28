@@ -279,9 +279,8 @@ class Two_Factor_Controller extends Base_Controller
         }
 
         // Fall back to a single-use recovery code.
-        if (TwoFactor::consume_recovery_code($record->id, $code)) {
-            $remaining = TwoFactor::remaining_recovery_codes(TwoFactor::find($record->id));
-
+        $remaining = TwoFactor::use_recovery_code((int) $record->id, $code);
+        if ($remaining !== null) {
             return $this->success([
                 'verified' => true,
                 'method' => 'recovery_code',

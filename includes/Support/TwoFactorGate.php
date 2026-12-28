@@ -107,11 +107,16 @@ final class TwoFactorGate
             return;
         }
         $page = isset($_GET['page']) ? sanitize_key(wp_unslash($_GET['page'])) : '';
-        if ($page === '' || ! str_starts_with($page, 'escalated') || $page === self::CHALLENGE_PAGE) {
+        if ($page === '' || ! str_starts_with($page, 'escalated')) {
             return;
         }
         $user_id = get_current_user_id();
         if ($user_id <= 0) {
+            return;
+        }
+        if ($page === self::CHALLENGE_PAGE) {
+            self::leave_challenge($user_id);
+
             return;
         }
 
@@ -127,6 +132,24 @@ final class TwoFactorGate
             }
         }
         wp_safe_redirect(admin_url('admin.php?page='.$to));
+        exit;
+    }
+
+    /**
+     * Send a user who has nothing to answer on the challenge page on: to
+     * enrolment when that is required, else to the page they asked for. While
+     * the enrolment cannot be read, denial() keeps them here.
+     */
+    private static function leave_challenge(int $user_id): void
+    {
+        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
+            return;
+        }
+        $to = self::denial($user_id, false);
+        if ($to === self::CHALLENGE_PAGE) {
+            return;
+        }
+        wp_safe_redirect($to === null ? self::take_intended($user_id) : admin_url('admin.php?page='.$to));
         exit;
     }
 

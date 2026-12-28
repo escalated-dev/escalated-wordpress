@@ -352,6 +352,38 @@ class Test_Two_Factor_Enforcement extends WP_UnitTestCase
         $wpdb->suppress_errors($suppressed);
     }
 
+    public function test_the_challenge_page_sends_on_a_user_with_nothing_to_answer(): void
+    {
+        global $wpdb;
+        $this->on();
+        $challenge = TwoFactorGate::CHALLENGE_PAGE;
+        $enrol = admin_url('admin.php?page='.TwoFactorGate::ENROL_PAGE);
+        $agent = $this->factory->user->create(['role' => 'escalated_agent']);
+        $this->login($agent);
+        $this->assertSame(admin_url('admin.php?page=escalated'), $this->visit($challenge));
+
+        // Sent here by a failed read, kept while it fails, then sent on.
+        $broken = static fn ($query) => str_contains($query, 'FROM '.TwoFactor::table()) ? 'NOT A QUERY' : $query;
+        foreach (['0' => 'http://example.org/wp-admin/admin.php?page=escalated-reports', '1' => $enrol] as $required => $to) {
+            Setting::set('two_factor_required', (string) $required);
+            $suppressed = $wpdb->suppress_errors(true);
+            add_filter('query', $broken);
+            $this->assertSame(admin_url('admin.php?page='.$challenge), $this->visit('escalated-reports'));
+            $this->assertNull($this->visit($challenge));
+            remove_filter('query', $broken);
+            $wpdb->suppress_errors($suppressed);
+            $this->assertSame($to, $this->visit($challenge));
+        }
+        $this->assertNull($this->visit(TwoFactorGate::ENROL_PAGE), 'the enrolment screen does not send back');
+
+        // An enrolled user stays until the challenge is passed.
+        [$secret] = $this->enrol($agent);
+        $this->assertNull($this->visit($challenge));
+        Admin_Two_Factor::verify($agent, ['code' => $this->code($secret)]);
+        $this->assertNotNull($this->visit($challenge));
+        $this->assertNull($this->visit('escalated'));
+    }
+
     /** @dataProvider failing_writes */
     public function test_the_challenge_reports_a_failed_write(string $needle, string $field): void
     {

@@ -11,6 +11,7 @@ use Escalated\Models\AuditLog;
 use Escalated\Models\TwoFactor;
 use Escalated\Services\TwoFactorService;
 use Escalated\Support\TwoFactorGate;
+use Escalated\Support\TwoFactorUnavailable;
 
 class Test_Two_Factor extends WP_UnitTestCase
 {
@@ -267,6 +268,62 @@ class Test_Two_Factor extends WP_UnitTestCase
         $this->assertFalse(TwoFactor::consume_recovery_code($id, 'CCCC3333-DDDD4444'));
         $this->assertNull(TwoFactor::find($id));
         $this->assertFalse(TwoFactor::consume_recovery_code($id, 'CCCC3333-DDDD4444'));
+    }
+
+    public function test_recovery_code_is_tried_again_when_another_code_was_used(): void
+    {
+        $id = TwoFactor::create([
+            'user_id' => 7,
+            'secret' => 'SECRETSECRETSECR',
+            'recovery_codes' => ['CODE-1', 'CODE-2', 'CODE-3', 'CODE-4', 'CODE-5'],
+        ]);
+        TwoFactor::confirm($id);
+
+        // Another code is used between the read and the write, `$times` times.
+        $others = ['CODE-2', 'CODE-3', 'CODE-4', 'CODE-5'];
+        $times = 0;
+        $busy = false;
+        add_filter('query', static function ($query) use (&$others, &$times, &$busy, $id) {
+            if (! $busy && $times > 0 && str_starts_with($query, 'UPDATE `'.TwoFactor::table().'`')) {
+                $busy = true;
+                $times--;
+                TwoFactor::consume_recovery_code($id, array_shift($others));
+                $busy = false;
+            }
+
+            return $query;
+        });
+
+        $times = 3;
+        try {
+            TwoFactor::consume_recovery_code($id, 'CODE-1');
+            $this->fail('A code that could not be used up was answered as used or not valid.');
+        } catch (TwoFactorUnavailable) {
+            $this->assertSame(2, TwoFactor::remaining_recovery_codes(TwoFactor::find($id)));
+        }
+
+        $times = 1;
+        $this->assertSame(0, TwoFactor::use_recovery_code($id, 'CODE-1'));
+        $this->assertFalse(TwoFactor::consume_recovery_code($id, 'CODE-1'));
+    }
+
+    public function test_verify_counts_the_codes_left_without_reading_again(): void
+    {
+        [$user_id, $token] = $this->enrolled_user();
+        $saved = false;
+        add_filter('query', static function ($query) use (&$saved) {
+            if ($saved && str_starts_with($query, 'SELECT * FROM '.TwoFactor::table())) {
+                return 'NOT A QUERY';
+            }
+            $saved = $saved || str_contains($query, 'SET `recovery_codes`');
+
+            return $query;
+        });
+
+        $response = $this->server->dispatch($this->request('POST', '/escalated/v1/admin/two-factor/verify', $token, ['code' => 'AAAA1111-BBBB2222']));
+
+        $this->assertSame(200, $response->get_status());
+        $this->assertSame(1, $response->get_data()['recovery_codes_remaining']);
     }
 
     public function test_recovery_code_match_is_case_insensitive(): void
