@@ -428,7 +428,7 @@ class Test_Two_Factor_Enforcement extends WP_UnitTestCase
                 $this->login($agent);
                 $this->assertStringContainsString('error=failed', Admin_Two_Factor::verify($agent, ['code' => $this->code($secret)]));
                 $this->assertNotNull($this->visit('escalated'));
-                $this->assertSame(500, $confirm(-1));
+                $this->assertSame(500, $confirm(0));
                 $this->assertSame('failed', Admin_Two_Factor::apply('confirm', $new, ['code' => $this->code($new_secret)])['error']);
                 $this->assertNotNull(TwoFactor::pending_for_user($new));
 
