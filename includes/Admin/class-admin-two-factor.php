@@ -138,7 +138,9 @@ class Admin_Two_Factor
                 TwoFactor::delete_pending_for_user($user_id);
                 $secret = $service->generate_secret();
                 $codes = $service->generate_recovery_codes();
-                TwoFactor::create(['user_id' => $user_id, 'secret' => $secret, 'recovery_codes' => $codes]);
+                if (TwoFactor::create(['user_id' => $user_id, 'secret' => $secret, 'recovery_codes' => $codes]) === false) {
+                    return ['ok' => false, 'error' => 'failed'];
+                }
                 $user = get_userdata($user_id);
                 set_transient(self::SETUP_TRANSIENT.$user_id, [
                     'qr_uri' => $service->generate_qr_uri($secret, $user ? $user->user_email : (string) $user_id),
@@ -171,7 +173,6 @@ class Admin_Two_Factor
                 if ($error !== null) {
                     return ['ok' => false, 'error' => $error];
                 }
-                AuditLog::record('two_factor.disabled', 'User', $user_id);
 
                 return ['ok' => true, 'message' => 'disabled'];
 

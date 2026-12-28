@@ -6,6 +6,7 @@
  * REST controller flow (setup → confirm → verify → disable).
  */
 
+use Escalated\Admin\Admin_Two_Factor;
 use Escalated\Models\ApiToken;
 use Escalated\Models\AuditLog;
 use Escalated\Models\TwoFactor;
@@ -645,6 +646,50 @@ class Test_Two_Factor extends WP_UnitTestCase
             'time step' => ['SET last_used_step', [$verify], ['code']],
             'removal' => ["DELETE FROM `{$table}`", [$disable]],
         ];
+    }
+
+    public function test_a_setup_that_is_not_saved_is_not_reported_as_enabled(): void
+    {
+        [$user_id, $token] = $this->authed_user();
+        $insert = 'INSERT INTO `'.TwoFactor::table().'`';
+        $setup = $this->while_failing($insert, static fn () => Admin_Two_Factor::apply('setup', $user_id, []));
+        $this->assertSame(['ok' => false, 'error' => 'failed'], $setup);
+
+        $secret = $this->service()->generate_secret();
+        TwoFactor::create(['user_id' => $user_id, 'secret' => $secret, 'recovery_codes' => []]);
+        $code = fn (int $step): string => $this->service()->generate_totp($secret, (int) floor(time() / 30) + $step);
+        $response = $this->while_failing('SET `confirmed_at`', fn () => $this->server->dispatch(
+            $this->request('POST', '/escalated/v1/admin/two-factor/confirm', $token, ['code' => $code(0)])
+        ));
+        $this->assertSame(500, $response->get_status());
+        $confirm = $this->while_failing('SET `confirmed_at`', static fn () => Admin_Two_Factor::apply('confirm', $user_id, ['code' => $code(1)]));
+        $this->assertSame(['ok' => false, 'error' => 'failed'], $confirm);
+        $this->assertNotNull(TwoFactor::pending_for_user($user_id));
+        $this->assertSame(0, AuditLog::count(['action' => 'two_factor.enabled']));
+    }
+
+    public function test_disabling_is_audited_once_and_only_when_an_enrolment_was_removed(): void
+    {
+        $audited = static fn (): int => AuditLog::count(['action' => 'two_factor.disabled']);
+        $disables = [
+            fn (int $user_id, string $token) => $this->assertSame(200, $this->server->dispatch(
+                $this->request('DELETE', '/escalated/v1/admin/two-factor', $token, ['recovery_code' => 'AAAA1111-BBBB2222'])
+            )->get_status()),
+            fn (int $user_id) => $this->assertTrue(Admin_Two_Factor::apply('disable', $user_id, ['recovery_code' => 'AAAA1111-BBBB2222'])['ok']),
+        ];
+        foreach ($disables as $i => $disable) {
+            // Another request removes it first.
+            [$user_id, $token] = $this->enrolled_user();
+            $this->before_the_change(static fn () => TwoFactor::delete_for_user($user_id));
+            $disable($user_id, $token);
+            $this->assertSame($i, $audited());
+
+            // Removed here, and then there is nothing left to remove.
+            [$user_id, $token] = $this->enrolled_user();
+            $disable($user_id, $token);
+            $disable($user_id, $token);
+            $this->assertSame($i + 1, $audited());
+        }
     }
 
     /** The queries that save a change. */

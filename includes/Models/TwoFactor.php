@@ -190,19 +190,23 @@ class TwoFactor
      * Mark a record confirmed (2FA fully enabled).
      *
      * @param  int  $id
-     * @return bool
+     *
+     * @throws TwoFactorUnavailable when it was not saved.
      */
-    public static function confirm($id)
+    public static function confirm($id): void
     {
         $wpdb = \Escalated\Escalated::db();
         $table = static::table();
         $now = current_time('mysql');
 
-        return $wpdb->update(
+        $updated = self::written($wpdb->update(
             $table,
             ['confirmed_at' => $now, 'updated_at' => $now],
             ['id' => (int) $id]
-        ) !== false;
+        ));
+        if ($updated !== 1) {
+            throw new TwoFactorUnavailable('The two-factor setup to confirm is gone.');
+        }
     }
 
     /**
@@ -427,6 +431,14 @@ class TwoFactor
         )));
 
         return $counted === 1 || static::find($record->id) === null;
+    }
+
+    /** Whether the columns count_attempt() needs exist. */
+    public static function has_attempt_columns(): bool
+    {
+        $columns = \Escalated\Escalated::db()->get_col('SHOW COLUMNS FROM '.static::table());
+
+        return array_diff(['attempts', 'attempts_reset_at'], $columns) === [];
     }
 
     /**

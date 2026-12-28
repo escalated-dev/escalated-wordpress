@@ -6,6 +6,9 @@ class Activator
 {
     public const SCHEMA_VERSION = 'two-factor-attempts-1';
 
+    /** Set while a failed upgrade waits to be tried again. */
+    private const RETRY_TRANSIENT = 'escalated_upgrade_retry';
+
     /**
      * Run on plugin activation.
      *
@@ -24,8 +27,7 @@ class Activator
         self::schedule_cron_events();
         Services\WebhookDispatcher::migrate_legacy_setting();
 
-        update_option('escalated_version', ESCALATED_VERSION);
-        update_option('escalated_schema_version', self::SCHEMA_VERSION);
+        self::record_version();
         flush_rewrite_rules();
     }
 
@@ -54,10 +56,16 @@ class Activator
      * `create_roles()` is intentionally skipped on upgrade. New installs still
      * call `activate()` from the activation hook, which runs `create_roles()`
      * once.
+     *
+     * Runs on every request, so an upgrade that failed waits a minute before
+     * it is tried again (see record_version()).
      */
     public static function maybe_upgrade(): void
     {
         if (get_option('escalated_version') === ESCALATED_VERSION && get_option('escalated_schema_version') === self::SCHEMA_VERSION) {
+            return;
+        }
+        if (get_transient(self::RETRY_TRANSIENT)) {
             return;
         }
 
@@ -70,6 +78,24 @@ class Activator
         self::schedule_cron_events();
         Services\WebhookDispatcher::migrate_legacy_setting();
 
+        self::record_version();
+    }
+
+    /**
+     * Record the installed version, unless the two-factor columns could not
+     * be added: the challenge refuses everyone without them, so
+     * maybe_upgrade() has to try again.
+     */
+    private static function record_version(): void
+    {
+        if (! Models\TwoFactor::has_attempt_columns()) {
+            delete_option('escalated_schema_version');
+            set_transient(self::RETRY_TRANSIENT, 1, MINUTE_IN_SECONDS);
+
+            return;
+        }
+
+        delete_transient(self::RETRY_TRANSIENT);
         update_option('escalated_version', ESCALATED_VERSION);
         update_option('escalated_schema_version', self::SCHEMA_VERSION);
     }

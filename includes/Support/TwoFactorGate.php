@@ -260,14 +260,25 @@ final class TwoFactorGate
 
     /**
      * Turn two-factor off for a user. A confirmed enrolment needs a `code` or
-     * `recovery_code`; an unfinished setup does not.
+     * `recovery_code`; an unfinished setup does not. Audited only when an
+     * enrolment was removed.
      *
      * @return string|null Null when it is off, else the error: code,
      *                     recovery_code, throttled or failed.
      */
     public static function disable(int $user_id, array $input): ?string
     {
-        return self::change($user_id, $input, 'two_factor.disable_failed', static fn ($record) => $record === null || TwoFactor::delete_as_read($record));
+        return self::change($user_id, $input, 'two_factor.disable_failed', static function ($record) use ($user_id): bool {
+            if ($record === null) {
+                return true;
+            }
+            if (! TwoFactor::delete_as_read($record)) {
+                return false;
+            }
+            AuditLog::record('two_factor.disabled', 'User', $user_id, null, null, $user_id);
+
+            return true;
+        });
     }
 
     /**

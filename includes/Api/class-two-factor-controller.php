@@ -335,18 +335,12 @@ class Two_Factor_Controller extends Base_Controller
     {
         $user_id = $this->resolve_user_id($request);
 
-        $had_record = TwoFactor::for_user($user_id) !== null;
-
         $error = TwoFactorGate::disable($user_id, $this->body_params($request));
         if ($error === 'failed') {
             return $this->error('escalated_two_factor_disable_failed', __('Failed to disable two-factor authentication.', 'escalated'), 500);
         }
         if ($error !== null) {
             return $this->code_error($error);
-        }
-
-        if ($had_record) {
-            AuditLog::record('two_factor.disabled', 'User', $user_id, null, null, $user_id);
         }
 
         return $this->success([

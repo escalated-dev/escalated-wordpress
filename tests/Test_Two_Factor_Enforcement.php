@@ -7,8 +7,10 @@
  * WordPress login session.
  */
 
+use Escalated\Activator;
 use Escalated\Admin\Admin_Two_Factor;
 use Escalated\Cli\TwoFactorCommand;
+use Escalated\Escalated;
 use Escalated\Models\Setting;
 use Escalated\Models\TwoFactor;
 use Escalated\Services\TwoFactorService;
@@ -350,6 +352,73 @@ class Test_Two_Factor_Enforcement extends WP_UnitTestCase
         $this->assertNull($this->visit('escalated'));
         remove_filter('query', $broken);
         $wpdb->suppress_errors($suppressed);
+    }
+
+    public function test_a_failed_upgrade_is_tried_again_and_the_challenge_works_after_it(): void
+    {
+        // Escalated's tables on their own connection, so that changing them
+        // does not commit this test's transaction.
+        $connection = new wpdb(DB_USER, DB_PASSWORD, DB_NAME, DB_HOST);
+        $connection->set_prefix('upgrade_'.bin2hex(random_bytes(4)).'_');
+        $connection->suppress_errors(true);
+        $property = new ReflectionProperty(Escalated::class, 'db');
+        $property->setAccessible(true);
+        $original = Escalated::db();
+        $property->setValue(null, $connection);
+
+        $failing = '';
+        $tried = 0;
+        add_filter('query', static function ($query) use (&$failing, &$tried) {
+            if (preg_match('/^ALTER TABLE \S*two_factors ADD COLUMN `?(\w+)/', $query, $m)) {
+                $tried++;
+
+                return $failing !== '' && str_starts_with($m[1], $failing) ? 'NOT A QUERY' : $query;
+            }
+
+            return $query;
+        });
+        $recorded = static fn (): array => [get_option('escalated_version'), get_option('escalated_schema_version')];
+
+        try {
+            Activator::activate();
+            $connection->query('ALTER TABLE '.TwoFactor::table().' DROP COLUMN attempts, DROP COLUMN attempts_reset_at');
+            $this->on();
+            $agent = $this->factory->user->create(['role' => 'escalated_agent']);
+            [$secret] = $this->enrol($agent);
+            $this->login($agent);
+
+            // Installed by an earlier version; no column, then only one.
+            foreach (['attempts' => 2, 'attempts_reset_at' => 2] as $failing => $queries) {
+                update_option('escalated_version', '1.0.0');
+                update_option('escalated_schema_version', 'earlier');
+                delete_transient('escalated_upgrade_retry');
+                $tried = 0;
+                Activator::maybe_upgrade();
+                $this->assertSame($queries, $tried);
+                $this->assertSame(['1.0.0', false], $recorded());
+
+                Activator::maybe_upgrade();
+                $this->assertSame($queries, $tried, 'tried again within the wait');
+                $this->assertEqualsWithDelta(time() + MINUTE_IN_SECONDS, (int) get_option('_transient_timeout_escalated_upgrade_retry'), 5);
+
+                $this->assertStringContainsString('error=failed', Admin_Two_Factor::verify($agent, ['code' => $this->code($secret)]));
+                $this->assertNotNull($this->visit('escalated'));
+            }
+            Activator::activate();
+            $this->assertSame(['1.0.0', false], $recorded());
+
+            // The wait is over and the change is possible.
+            $failing = '';
+            delete_transient('escalated_upgrade_retry');
+            Activator::maybe_upgrade();
+            $this->assertSame([ESCALATED_VERSION, Activator::SCHEMA_VERSION], $recorded());
+            $this->assertFalse(get_transient('escalated_upgrade_retry'));
+            $this->assertStringNotContainsString('error=', Admin_Two_Factor::verify($agent, ['code' => $this->code($secret)]));
+            $this->assertNull($this->visit('escalated'));
+        } finally {
+            $property->setValue(null, $original);
+            $connection->close();
+        }
     }
 
     public function test_the_challenge_page_sends_on_a_user_with_nothing_to_answer(): void
