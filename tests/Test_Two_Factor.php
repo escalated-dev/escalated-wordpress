@@ -743,25 +743,56 @@ class Test_Two_Factor extends WP_UnitTestCase
         $id = TwoFactor::create(['user_id' => $user_id, 'secret' => $this->service()->generate_secret(), 'recovery_codes' => []]);
         $this->before_the_change(static fn () => TwoFactor::confirm($id));
         $this->assertSame('code', TwoFactorGate::disable($user_id, []));
-        $this->assertNotNull(TwoFactor::confirmed_for_user($user_id));
+        $this->assertSame(1, (int) TwoFactor::confirmed_for_user($user_id)->attempts);
 
-        // It is replaced by a new one, which stays: before the attempt is
-        // counted, and before the removal.
+        // An enrolment is replaced by a new one before the attempt is
+        // counted: the new one stays and has no attempt.
+        [$user_id] = $this->enrolled_user();
+        $new = null;
+        $this->before_the_change(static function () use ($user_id, &$new): void {
+            TwoFactor::delete_for_user($user_id);
+            $new = TwoFactor::create(['user_id' => $user_id, 'secret' => 'SECRETSECRETSECR', 'recovery_codes' => ['AAAA1111-BBBB2222']]);
+            TwoFactor::confirm($new);
+        }, '/^UPDATE '.TwoFactor::table().'\s+SET attempts/');
+        $this->assertSame('failed', TwoFactorGate::disable($user_id, ['recovery_code' => 'AAAA1111-BBBB2222']));
+        $this->assertSame((int) $new, (int) TwoFactor::confirmed_for_user($user_id)?->id);
+        $this->assertSame(0, (int) TwoFactor::for_user($user_id)->attempts);
+
+        // So does a new setup that replaced one before the removal.
         [$user_id] = $this->authed_user();
         $setup = ['user_id' => $user_id, 'secret' => $this->service()->generate_secret(), 'recovery_codes' => []];
         $new = TwoFactor::create($setup);
-        foreach (['/^UPDATE '.TwoFactor::table().'\s+SET attempts/', self::CHANGE] as $before) {
-            $this->before_the_change(static function () use ($setup, &$new): void {
-                TwoFactor::delete($new);
-                $new = TwoFactor::create($setup);
-            }, $before);
-            $this->assertSame('failed', TwoFactorGate::disable($user_id, []));
-            $this->assertSame((int) $new, (int) TwoFactor::for_user($user_id)?->id);
-        }
+        $this->before_the_change(static function () use ($setup, &$new): void {
+            TwoFactor::delete($new);
+            $new = TwoFactor::create($setup);
+        });
+        $this->assertSame('failed', TwoFactorGate::disable($user_id, []));
+        $this->assertSame((int) $new, (int) TwoFactor::for_user($user_id)?->id);
         // Or it is removed.
         $this->before_the_change(static fn () => TwoFactor::delete($new));
         $this->assertNull(TwoFactorGate::disable($user_id, []));
         $this->assertNull(TwoFactor::for_user($user_id));
+    }
+
+    public function test_a_second_confirmation_changes_nothing(): void
+    {
+        [$user_id, $token] = $this->authed_user();
+        $secret = $this->service()->generate_secret();
+        TwoFactor::create(['user_id' => $user_id, 'secret' => $secret, 'recovery_codes' => []]);
+        $slice = (int) floor(time() / 30);
+        $confirm = fn (int $step): int => $this->server->dispatch($this->request(
+            'POST', '/escalated/v1/admin/two-factor/confirm', $token, ['code' => $this->service()->generate_totp($secret, $step)]
+        ))->get_status();
+
+        // Another request confirms with a later code and a code is tried.
+        $this->before_the_change(function () use ($confirm, $slice, $user_id): void {
+            $this->assertSame(200, $confirm($slice + 1));
+            $this->assertSame('code', TwoFactorGate::disable($user_id, ['code' => 'abcdef']));
+        }, '/SET `confirmed_at`/');
+        $this->assertSame(500, $confirm($slice));
+
+        $this->assertSame(1, (int) TwoFactor::confirmed_for_user($user_id)->attempts);
+        $this->assertSame(1, AuditLog::count(['action' => 'two_factor.enabled']));
     }
 
     public function test_replacing_the_recovery_codes_uses_up_the_code(): void

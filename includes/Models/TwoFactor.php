@@ -187,7 +187,7 @@ class TwoFactor
     }
 
     /**
-     * Mark a record confirmed (2FA fully enabled). Also sets the columns
+     * Mark a pending record confirmed (2FA fully enabled). Also sets the columns
      * count_attempt() needs, so that this fails while they are missing: the
      * user could not pass the challenge.
      *
@@ -204,10 +204,10 @@ class TwoFactor
         $updated = self::written($wpdb->update(
             $table,
             ['confirmed_at' => $now, 'attempts' => 0, 'attempts_reset_at' => 0, 'updated_at' => $now],
-            ['id' => (int) $id]
+            ['id' => (int) $id, 'confirmed_at' => null]
         ));
         if ($updated !== 1) {
-            throw new TwoFactorUnavailable('The two-factor setup to confirm is gone.');
+            throw new TwoFactorUnavailable('The two-factor setup to confirm is gone or already confirmed.');
         }
     }
 
@@ -369,20 +369,18 @@ class TwoFactor
     {
         return self::written(\Escalated\Escalated::db()->update(static::table(), [
             'recovery_codes' => static::encode_recovery_codes($codes),
-            'last_used_step' => $step ?? $record->last_used_step,
+            'last_used_step' => $step ?? $record->last_used_step ?? null,
             'updated_at' => current_time('mysql'),
         ], static::as_read($record))) === 1;
     }
 
-    /** What using a code or confirming a setup changes. */
+    /**
+     * What using a code or confirming a setup changes, without a column that
+     * could not be added yet (has_all_columns()).
+     */
     private static function as_read(object $record): array
     {
-        return [
-            'id' => (int) $record->id,
-            'confirmed_at' => $record->confirmed_at,
-            'last_used_step' => $record->last_used_step,
-            'recovery_codes' => $record->recovery_codes,
-        ];
+        return array_intersect_key((array) $record, array_flip(['id', 'confirmed_at', 'last_used_step', 'recovery_codes']));
     }
 
     /**
@@ -435,12 +433,12 @@ class TwoFactor
         return $counted === 1 || static::find($record->id) === null;
     }
 
-    /** Whether the columns count_attempt() needs exist. */
-    public static function has_attempt_columns(): bool
+    /** Whether the columns added since the table's first version exist. */
+    public static function has_all_columns(): bool
     {
         $columns = \Escalated\Escalated::db()->get_col('SHOW COLUMNS FROM '.static::table());
 
-        return array_diff(['attempts', 'attempts_reset_at'], $columns) === [];
+        return array_diff(['last_used_step', 'attempts', 'attempts_reset_at'], $columns) === [];
     }
 
     /**

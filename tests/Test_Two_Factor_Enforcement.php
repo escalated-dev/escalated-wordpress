@@ -399,12 +399,19 @@ class Test_Two_Factor_Enforcement extends WP_UnitTestCase
 
                 return $this->server->dispatch($request)->get_status();
             };
-            $connection->query('ALTER TABLE '.TwoFactor::table().' DROP COLUMN attempts, DROP COLUMN attempts_reset_at');
+            $cancelling = $this->factory->user->create(['role' => 'escalated_agent']);
 
-            // Updated from an earlier version, then activated; no column, then
-            // only the first.
-            $upgrades = ['attempts' => [Activator::class, 'maybe_upgrade'], 'attempts_reset_at' => [Activator::class, 'activate']];
-            foreach ($upgrades as $failing => $upgrade) {
+            // The columns that cannot be added, those missing before, and how
+            // the plugin is updated.
+            $upgrades = [
+                ['last_used_step', ['last_used_step'], [Activator::class, 'maybe_upgrade']],
+                ['attempts', ['attempts', 'attempts_reset_at'], [Activator::class, 'maybe_upgrade']],
+                ['attempts_reset_at', [], [Activator::class, 'activate']],
+            ];
+            foreach ($upgrades as [$failing, $missing, $upgrade]) {
+                foreach ($missing as $column) {
+                    $connection->query('ALTER TABLE '.TwoFactor::table().' DROP COLUMN '.$column);
+                }
                 update_option('escalated_version', '1.0.0');
                 update_option('escalated_schema_version', 'earlier');
                 $upgrade();
@@ -424,6 +431,11 @@ class Test_Two_Factor_Enforcement extends WP_UnitTestCase
                 $this->assertSame(500, $confirm(-1));
                 $this->assertSame('failed', Admin_Two_Factor::apply('confirm', $new, ['code' => $this->code($new_secret)])['error']);
                 $this->assertNotNull(TwoFactor::pending_for_user($new));
+
+                // An unfinished setup can be cancelled.
+                TwoFactor::create(['user_id' => $cancelling, 'secret' => $new_secret, 'recovery_codes' => []]);
+                $this->assertTrue(Admin_Two_Factor::apply('disable', $cancelling, [])['ok'], $failing);
+                $this->assertNull(TwoFactor::for_user($cancelling));
             }
 
             // A retry leaves the rest of the upgrade alone.

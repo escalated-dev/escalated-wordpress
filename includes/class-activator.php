@@ -96,12 +96,13 @@ class Activator
      * Per-user TOTP secret + single-use recovery codes. One row per user.
      * `secret` is encrypted at rest; `recovery_codes` is a JSON array of
      * SHA-256 hashes. Mirrors the Laravel reference `two_factor` schema
-     * (secret / recovery_codes / confirmed_at). `attempts` counts the codes
-     * tried until `attempts_reset_at` (Unix seconds).
+     * (secret / recovery_codes / confirmed_at). `last_used_step` is the time
+     * step of the last code; `attempts` counts the codes tried until
+     * `attempts_reset_at` (Unix seconds).
      *
-     * Without those two columns nobody can pass the challenge, so when they
-     * could not be added TWO_FACTOR_RETRY is set and maybe_upgrade() tries
-     * this table again.
+     * The challenge needs those three columns, so when they could not be
+     * added TWO_FACTOR_RETRY is set and maybe_upgrade() tries this table
+     * again.
      */
     private static function create_two_factor_table(): void
     {
@@ -129,7 +130,7 @@ class Activator
         ) $collate;";
         Escalated::schema_delta($sql);
 
-        if (Models\TwoFactor::has_attempt_columns()) {
+        if (Models\TwoFactor::has_all_columns()) {
             delete_option(self::TWO_FACTOR_RETRY);
         }
     }
