@@ -161,7 +161,11 @@ class Activator
 
         $db = Escalated::db();
         $lock = 'escalated-two-factor-'.md5(Models\TwoFactor::table());
-        if ((int) $db->get_var($db->prepare('SELECT GET_LOCK(%s, 0)', $lock)) !== 1) {
+        // Null when the server refuses the function: then go on without it.
+        $suppress = $db->suppress_errors(true);
+        $locked = $db->get_var($db->prepare('SELECT GET_LOCK(%s, 0)', $lock));
+        $db->suppress_errors($suppress);
+        if ($locked === '0') {
             return;
         }
 
@@ -172,7 +176,9 @@ class Activator
                 self::create_two_factor_table();
             }
         } finally {
-            $db->get_var($db->prepare('SELECT RELEASE_LOCK(%s)', $lock));
+            if ($locked !== null) {
+                $db->get_var($db->prepare('SELECT RELEASE_LOCK(%s)', $lock));
+            }
         }
     }
 

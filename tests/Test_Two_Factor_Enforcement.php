@@ -505,6 +505,36 @@ class Test_Two_Factor_Enforcement extends WP_UnitTestCase
             $this->assertSame(0, $tried);
             $this->assertSame($other, get_option($retry));
 
+            // The server refuses locks: it is tried without one, at most once
+            // a minute, and nothing is logged for the lock.
+            $locks = [];
+            $refused = static function ($query) use (&$locks) {
+                if (preg_match('/SELECT (GET|RELEASE)_LOCK/', $query, $m)) {
+                    $locks[] = $m[1];
+
+                    return 'NOT A LOCK';
+                }
+
+                return $query;
+            };
+            update_option($retry, time());
+            $log = tempnam(sys_get_temp_dir(), 'log');
+            $previous = ini_set('error_log', $log);
+            $connection->suppress_errors(false);
+            add_filter('query', $refused);
+            Activator::maybe_upgrade();
+            Activator::maybe_upgrade();
+            remove_filter('query', $refused);
+            $this->assertFalse($connection->suppress_errors(true));
+            ini_set('error_log', (string) $previous);
+            $logged = (string) file_get_contents($log);
+            unlink($log);
+            $this->assertSame(1, $tried);
+            $this->assertSame(['GET'], $locks);
+            $this->assertEqualsWithDelta(time() + MINUTE_IN_SECONDS, (int) get_option($retry), 5);
+            $this->assertStringContainsString('NOT A QUERY', $logged);
+            $this->assertStringNotContainsString('NOT A LOCK', $logged);
+
             // Then the change is possible.
             $failing = '';
             update_option($retry, time());

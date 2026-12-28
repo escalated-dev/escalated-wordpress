@@ -2,6 +2,8 @@
 
 namespace Escalated\Services;
 
+use Escalated\Support\TwoFactorUnavailable;
+use PragmaRX\Google2FA\Exceptions\Google2FAException;
 use PragmaRX\Google2FA\Google2FA;
 
 /**
@@ -81,6 +83,9 @@ class TwoFactorService
     /**
      * The time step of a code that is valid for the enrolment and later than
      * the last one used, or null. Nothing is recorded.
+     *
+     * @throws TwoFactorUnavailable when the secret cannot be read, as after a
+     *                              change of the WordPress salts.
      */
     public function accepted_step(object $record, string $code): ?int
     {
@@ -90,7 +95,11 @@ class TwoFactorService
         }
 
         $last = isset($record->last_used_step) && $record->last_used_step !== null ? (int) $record->last_used_step : 0;
-        $step = $this->google2fa->verifyKeyNewer(\Escalated\Models\TwoFactor::secret_of($record), $code, $last, self::WINDOW);
+        try {
+            $step = $this->google2fa->verifyKeyNewer(\Escalated\Models\TwoFactor::secret_of($record), $code, $last, self::WINDOW);
+        } catch (Google2FAException) {
+            throw new TwoFactorUnavailable('The two-factor secret could not be read.');
+        }
 
         return is_int($step) && $step > $last ? $step : null;
     }

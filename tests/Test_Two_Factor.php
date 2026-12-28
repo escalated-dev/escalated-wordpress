@@ -673,6 +673,73 @@ class Test_Two_Factor extends WP_UnitTestCase
         $this->assertFalse($this->service()->verify_and_consume(TwoFactor::confirmed_for_user($user_id), $code));
     }
 
+    /** @dataProvider unreadable_secrets */
+    public function test_an_unreadable_secret_is_an_error_and_recovery_codes_still_work(callable $break): void
+    {
+        $code = '123456';
+        $recovery = 'AAAA1111-BBBB2222';
+        $rest = fn (string $method, string $path) => fn (int $user_id, string $token, array $body): bool|string => match ($this->server->dispatch(
+            $this->request($method, '/escalated/v1/admin/two-factor'.$path, $token, $path === '/verify' ? ['code' => reset($body)] : $body)
+        )->get_status()) {
+            200 => true,
+            500 => 'failed',
+            default => 'other',
+        };
+        $paths = [
+            'verify' => $rest('POST', '/verify'),
+            'recovery-codes' => $rest('POST', '/recovery-codes'),
+            'DELETE' => $rest('DELETE', ''),
+            'challenge' => static function (int $user_id, string $token, array $body): bool|string {
+                parse_str((string) wp_parse_url(Admin_Two_Factor::verify($user_id, $body), PHP_URL_QUERY), $query);
+
+                return $query['error'] ?? true;
+            },
+            'disable' => static function (int $user_id, string $token, array $body): bool|string {
+                $result = Admin_Two_Factor::apply('disable', $user_id, $body);
+
+                return $result['error'] ?? true;
+            },
+        ];
+        foreach ($paths as $name => $path) {
+            [$user_id, $token] = $this->enrolled_user();
+            $break($user_id);
+            $this->assertSame('failed', $path($user_id, $token, ['code' => $code]), $name);
+            $this->assertNotNull(TwoFactor::confirmed_for_user($user_id));
+            $this->assertTrue($path($user_id, $token, ['recovery_code' => $recovery]), $name);
+        }
+
+        // A setup from before cannot be confirmed; a new one can.
+        [$user_id, $token] = $this->authed_user();
+        TwoFactor::create(['user_id' => $user_id, 'secret' => $this->service()->generate_secret(), 'recovery_codes' => []]);
+        $break($user_id);
+        $this->assertSame('failed', $rest('POST', '/confirm')($user_id, $token, ['code' => $code]));
+        $this->assertSame('failed', Admin_Two_Factor::apply('confirm', $user_id, ['code' => $code])['error']);
+        $this->assertNotNull(TwoFactor::pending_for_user($user_id));
+        $this->assertTrue(Admin_Two_Factor::apply('setup', $user_id, [])['ok']);
+        $secret = TwoFactor::secret_of(TwoFactor::pending_for_user($user_id));
+        $this->assertTrue($rest('POST', '/confirm')($user_id, $token, ['code' => $this->service()->generate_totp($secret, (int) floor(time() / 30))]));
+    }
+
+    public static function unreadable_secrets(): array
+    {
+        $store = static fn (string $secret) => static function (int $user_id) use ($secret): void {
+            global $wpdb;
+            $wpdb->update(TwoFactor::table(), ['secret' => $secret], ['user_id' => $user_id]);
+        };
+
+        return [
+            'encrypted with other salts' => [static function (int $user_id) use ($store): void {
+                $other = static fn (string $salt): string => $salt.'other';
+                add_filter('salt', $other);
+                $sealed = TwoFactor::encrypt('SECRETSECRETSECR');
+                remove_filter('salt', $other);
+                $store($sealed)($user_id);
+            }],
+            // Other salts can also give a readable, wrong text.
+            'not a secret' => [static fn (int $user_id) => $store(TwoFactor::encrypt("\x00\xff not base32 \x01"))($user_id)],
+        ];
+    }
+
     public function test_disabling_is_audited_once_and_only_when_an_enrolment_was_removed(): void
     {
         $audited = static fn (): int => AuditLog::count(['action' => 'two_factor.disabled']);
