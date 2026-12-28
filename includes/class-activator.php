@@ -6,8 +6,8 @@ class Activator
 {
     public const SCHEMA_VERSION = 'two-factor-attempts-1';
 
-    /** Set while a failed upgrade waits to be tried again. */
-    private const RETRY_TRANSIENT = 'escalated_upgrade_retry';
+    /** Option: when to try the two-factor table again, only while it is incomplete. */
+    private const TWO_FACTOR_RETRY = 'escalated_two_factor_table_retry_at';
 
     /**
      * Run on plugin activation.
@@ -27,7 +27,8 @@ class Activator
         self::schedule_cron_events();
         Services\WebhookDispatcher::migrate_legacy_setting();
 
-        self::record_version();
+        update_option('escalated_version', ESCALATED_VERSION);
+        update_option('escalated_schema_version', self::SCHEMA_VERSION);
         flush_rewrite_rules();
     }
 
@@ -57,15 +58,14 @@ class Activator
      * call `activate()` from the activation hook, which runs `create_roles()`
      * once.
      *
-     * Runs on every request, so an upgrade that failed waits a minute before
-     * it is tried again (see record_version()).
+     * A two-factor table that could not be completed is tried again on its
+     * own, at most once a minute; the rest of the upgrade is not repeated.
      */
     public static function maybe_upgrade(): void
     {
         if (get_option('escalated_version') === ESCALATED_VERSION && get_option('escalated_schema_version') === self::SCHEMA_VERSION) {
-            return;
-        }
-        if (get_transient(self::RETRY_TRANSIENT)) {
+            self::retry_two_factor_table();
+
             return;
         }
 
@@ -78,24 +78,6 @@ class Activator
         self::schedule_cron_events();
         Services\WebhookDispatcher::migrate_legacy_setting();
 
-        self::record_version();
-    }
-
-    /**
-     * Record the installed version, unless the two-factor columns could not
-     * be added: the challenge refuses everyone without them, so
-     * maybe_upgrade() has to try again.
-     */
-    private static function record_version(): void
-    {
-        if (! Models\TwoFactor::has_attempt_columns()) {
-            delete_option('escalated_schema_version');
-            set_transient(self::RETRY_TRANSIENT, 1, MINUTE_IN_SECONDS);
-
-            return;
-        }
-
-        delete_transient(self::RETRY_TRANSIENT);
         update_option('escalated_version', ESCALATED_VERSION);
         update_option('escalated_schema_version', self::SCHEMA_VERSION);
     }
@@ -107,6 +89,58 @@ class Activator
     {
         if (get_option('escalated_newsletters_enabled', null) === null) {
             add_option('escalated_newsletters_enabled', '0', '', false);
+        }
+    }
+
+    /**
+     * Per-user TOTP secret + single-use recovery codes. One row per user.
+     * `secret` is encrypted at rest; `recovery_codes` is a JSON array of
+     * SHA-256 hashes. Mirrors the Laravel reference `two_factor` schema
+     * (secret / recovery_codes / confirmed_at). `attempts` counts the codes
+     * tried until `attempts_reset_at` (Unix seconds).
+     *
+     * Without those two columns nobody can pass the challenge, so when they
+     * could not be added TWO_FACTOR_RETRY is set and maybe_upgrade() tries
+     * this table again.
+     */
+    private static function create_two_factor_table(): void
+    {
+        require_once ABSPATH.'wp-admin/includes/upgrade.php';
+
+        // Set first, so that other requests do not try at the same time.
+        update_option(self::TWO_FACTOR_RETRY, time() + MINUTE_IN_SECONDS, true);
+
+        // Not $wpdb or $charset_collate: the file above makes those the globals.
+        $table = Models\TwoFactor::table();
+        $collate = Escalated::db()->get_charset_collate();
+        $sql = "CREATE TABLE {$table} (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            user_id BIGINT UNSIGNED NOT NULL,
+            secret TEXT NOT NULL,
+            recovery_codes TEXT NULL,
+            confirmed_at DATETIME NULL,
+            last_used_step BIGINT NULL,
+            attempts INT UNSIGNED NOT NULL DEFAULT 0,
+            attempts_reset_at BIGINT UNSIGNED NOT NULL DEFAULT 0,
+            created_at DATETIME,
+            updated_at DATETIME,
+            PRIMARY KEY  (id),
+            UNIQUE KEY user_id (user_id)
+        ) $collate;";
+        Escalated::schema_delta($sql);
+
+        if (Models\TwoFactor::has_attempt_columns()) {
+            delete_option(self::TWO_FACTOR_RETRY);
+        }
+    }
+
+    /** Try the two-factor table again when that is due. */
+    private static function retry_two_factor_table(): void
+    {
+        // Not get_option(), which queries for an option that does not exist.
+        $retry_at = wp_load_alloptions()[self::TWO_FACTOR_RETRY] ?? null;
+        if ($retry_at !== null && (int) $retry_at <= time()) {
+            self::create_two_factor_table();
         }
     }
 
@@ -790,27 +824,8 @@ class Activator
         ) $charset_collate;";
         Escalated::schema_delta($sql);
 
-        // 34. escalated_two_factors — per-user TOTP secret + single-use
-        // recovery codes. One row per user. `secret` is encrypted at rest;
-        // `recovery_codes` is a JSON array of SHA-256 hashes. Mirrors the
-        // Laravel reference `two_factor` schema (secret / recovery_codes /
-        // confirmed_at). `attempts` counts the codes tried until
-        // `attempts_reset_at` (Unix seconds).
-        $sql = "CREATE TABLE {$prefix}two_factors (
-            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-            user_id BIGINT UNSIGNED NOT NULL,
-            secret TEXT NOT NULL,
-            recovery_codes TEXT NULL,
-            confirmed_at DATETIME NULL,
-            last_used_step BIGINT NULL,
-            attempts INT UNSIGNED NOT NULL DEFAULT 0,
-            attempts_reset_at BIGINT UNSIGNED NOT NULL DEFAULT 0,
-            created_at DATETIME,
-            updated_at DATETIME,
-            PRIMARY KEY  (id),
-            UNIQUE KEY user_id (user_id)
-        ) $charset_collate;";
-        Escalated::schema_delta($sql);
+        // 34. escalated_two_factors
+        self::create_two_factor_table();
 
         // escalated_sso_message_ids — single-use SSO message IDs: AuthnRequest
         // IDs this site issued, and SAML assertion IDs and JWT jtis it

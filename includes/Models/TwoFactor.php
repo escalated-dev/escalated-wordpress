@@ -187,7 +187,9 @@ class TwoFactor
     }
 
     /**
-     * Mark a record confirmed (2FA fully enabled).
+     * Mark a record confirmed (2FA fully enabled). Also sets the columns
+     * count_attempt() needs, so that this fails while they are missing: the
+     * user could not pass the challenge.
      *
      * @param  int  $id
      *
@@ -201,7 +203,7 @@ class TwoFactor
 
         $updated = self::written($wpdb->update(
             $table,
-            ['confirmed_at' => $now, 'updated_at' => $now],
+            ['confirmed_at' => $now, 'attempts' => 0, 'attempts_reset_at' => 0, 'updated_at' => $now],
             ['id' => (int) $id]
         ));
         if ($updated !== 1) {

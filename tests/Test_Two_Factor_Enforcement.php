@@ -11,6 +11,7 @@ use Escalated\Activator;
 use Escalated\Admin\Admin_Two_Factor;
 use Escalated\Cli\TwoFactorCommand;
 use Escalated\Escalated;
+use Escalated\Models\ApiToken;
 use Escalated\Models\Setting;
 use Escalated\Models\TwoFactor;
 use Escalated\Services\TwoFactorService;
@@ -354,8 +355,9 @@ class Test_Two_Factor_Enforcement extends WP_UnitTestCase
         $wpdb->suppress_errors($suppressed);
     }
 
-    public function test_a_failed_upgrade_is_tried_again_and_the_challenge_works_after_it(): void
+    public function test_an_incomplete_table_is_tried_again_on_its_own_and_two_factor_works_after_it(): void
     {
+        global $wpdb;
         // Escalated's tables on their own connection, so that changing them
         // does not commit this test's transaction.
         $connection = new wpdb(DB_USER, DB_PASSWORD, DB_NAME, DB_HOST);
@@ -366,6 +368,7 @@ class Test_Two_Factor_Enforcement extends WP_UnitTestCase
         $original = Escalated::db();
         $property->setValue(null, $connection);
 
+        $retry = 'escalated_two_factor_table_retry_at';
         $failing = '';
         $tried = 0;
         add_filter('query', static function ($query) use (&$failing, &$tried) {
@@ -377,45 +380,78 @@ class Test_Two_Factor_Enforcement extends WP_UnitTestCase
 
             return $query;
         });
-        $recorded = static fn (): array => [get_option('escalated_version'), get_option('escalated_schema_version')];
+        $admin_role = get_role('administrator');
 
         try {
             Activator::activate();
-            $connection->query('ALTER TABLE '.TwoFactor::table().' DROP COLUMN attempts, DROP COLUMN attempts_reset_at');
+            $this->assertFalse(get_option($retry));
             $this->on();
             $agent = $this->factory->user->create(['role' => 'escalated_agent']);
             [$secret] = $this->enrol($agent);
-            $this->login($agent);
+            $new = $this->factory->user->create(['role' => 'escalated_agent']);
+            $bearer = ApiToken::create_token($new, 't', ['*'])['token'];
+            $new_secret = (new TwoFactorService)->generate_secret();
+            TwoFactor::create(['user_id' => $new, 'secret' => $new_secret, 'recovery_codes' => []]);
+            $confirm = function (int $step) use ($bearer, $new_secret): int {
+                $request = new WP_REST_Request('POST', '/escalated/v1/admin/two-factor/confirm');
+                $request->set_header('Authorization', 'Bearer '.$bearer);
+                $request->set_body_params(['code' => $this->code($new_secret, $step)]);
 
-            // Installed by an earlier version; no column, then only one.
-            foreach (['attempts' => 2, 'attempts_reset_at' => 2] as $failing => $queries) {
+                return $this->server->dispatch($request)->get_status();
+            };
+            $connection->query('ALTER TABLE '.TwoFactor::table().' DROP COLUMN attempts, DROP COLUMN attempts_reset_at');
+
+            // Updated from an earlier version, then activated; no column, then
+            // only the first.
+            $upgrades = ['attempts' => [Activator::class, 'maybe_upgrade'], 'attempts_reset_at' => [Activator::class, 'activate']];
+            foreach ($upgrades as $failing => $upgrade) {
                 update_option('escalated_version', '1.0.0');
                 update_option('escalated_schema_version', 'earlier');
-                delete_transient('escalated_upgrade_retry');
+                $upgrade();
+                $this->assertSame(ESCALATED_VERSION, get_option('escalated_version'));
+                $this->assertSame(Activator::SCHEMA_VERSION, get_option('escalated_schema_version'));
+                $this->assertEqualsWithDelta(time() + MINUTE_IN_SECONDS, (int) get_option($retry), 5);
+
                 $tried = 0;
                 Activator::maybe_upgrade();
-                $this->assertSame($queries, $tried);
-                $this->assertSame(['1.0.0', false], $recorded());
+                $this->assertSame(0, $tried, 'tried again within the wait');
 
-                Activator::maybe_upgrade();
-                $this->assertSame($queries, $tried, 'tried again within the wait');
-                $this->assertEqualsWithDelta(time() + MINUTE_IN_SECONDS, (int) get_option('_transient_timeout_escalated_upgrade_retry'), 5);
-
+                // Nobody passes the challenge or gets a setup confirmed.
+                $this->login($agent);
                 $this->assertStringContainsString('error=failed', Admin_Two_Factor::verify($agent, ['code' => $this->code($secret)]));
                 $this->assertNotNull($this->visit('escalated'));
+                TwoFactor::update(TwoFactor::for_user($new)->id, ['last_used_step' => null]);
+                $this->assertSame(500, $confirm(-1));
+                $this->assertSame('failed', Admin_Two_Factor::apply('confirm', $new, ['code' => $this->code($new_secret)])['error']);
+                $this->assertNotNull(TwoFactor::pending_for_user($new));
             }
-            Activator::activate();
-            $this->assertSame(['1.0.0', false], $recorded());
 
-            // The wait is over and the change is possible.
-            $failing = '';
-            delete_transient('escalated_upgrade_retry');
+            // A retry leaves the rest of the upgrade alone.
+            $admin_role->remove_cap('escalated_webhook_manage');
+            update_option($retry, time());
+            $tried = 0;
             Activator::maybe_upgrade();
-            $this->assertSame([ESCALATED_VERSION, Activator::SCHEMA_VERSION], $recorded());
-            $this->assertFalse(get_transient('escalated_upgrade_retry'));
+            $this->assertSame(1, $tried);
+            $this->assertEqualsWithDelta(time() + MINUTE_IN_SECONDS, (int) get_option($retry), 5);
+
+            // Then the change is possible.
+            $failing = '';
+            update_option($retry, time());
+            Activator::maybe_upgrade();
+            $this->assertFalse(get_option($retry));
+            $this->assertFalse($admin_role->has_cap('escalated_webhook_manage'));
+            $this->login($agent);
             $this->assertStringNotContainsString('error=', Admin_Two_Factor::verify($agent, ['code' => $this->code($secret)]));
             $this->assertNull($this->visit('escalated'));
+            $this->assertSame(200, $confirm(1));
+            $this->assertNotNull(TwoFactor::confirmed_for_user($new));
+
+            // Nothing more to do, and no query to find that out.
+            $queries = $wpdb->num_queries + $connection->num_queries;
+            Activator::maybe_upgrade();
+            $this->assertSame($queries, $wpdb->num_queries + $connection->num_queries);
         } finally {
+            $admin_role->add_cap('escalated_webhook_manage');
             $property->setValue(null, $original);
             $connection->close();
         }
