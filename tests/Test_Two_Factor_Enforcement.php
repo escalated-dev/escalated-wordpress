@@ -387,7 +387,8 @@ class Test_Two_Factor_Enforcement extends WP_UnitTestCase
             $this->assertFalse(get_option($retry));
             $this->on();
             $agent = $this->factory->user->create(['role' => 'escalated_agent']);
-            [$secret] = $this->enrol($agent);
+            [$secret, $codes] = $this->enrol($agent);
+            $agent_bearer = ApiToken::create_token($agent, 't', ['*'])['token'];
             $new = $this->factory->user->create(['role' => 'escalated_agent']);
             $bearer = ApiToken::create_token($new, 't', ['*'])['token'];
             $new_secret = (new TwoFactorService)->generate_secret();
@@ -432,6 +433,19 @@ class Test_Two_Factor_Enforcement extends WP_UnitTestCase
                 $this->assertSame('failed', Admin_Two_Factor::apply('confirm', $new, ['code' => $this->code($new_secret)])['error']);
                 $this->assertNotNull(TwoFactor::pending_for_user($new));
 
+                // A recovery code is refused everywhere and not used up.
+                $code = ['recovery_code' => $codes[0]];
+                $this->assertStringContainsString('error=failed', Admin_Two_Factor::verify($agent, $code));
+                $this->assertSame('failed', Admin_Two_Factor::apply('disable', $agent, $code)['error']);
+                foreach ([['POST', '/verify', ['code' => $codes[0]]], ['POST', '/recovery-codes', $code], ['DELETE', '', $code]] as [$method, $path, $body]) {
+                    $request = new WP_REST_Request($method, '/escalated/v1/admin/two-factor'.$path);
+                    $request->set_header('Authorization', 'Bearer '.$agent_bearer);
+                    $request->set_header('Content-Type', 'application/json');
+                    $request->set_body(wp_json_encode($body));
+                    $this->assertSame(500, $this->server->dispatch($request)->get_status(), $failing.' '.$method.$path);
+                }
+                $this->assertSame(count($codes), TwoFactor::remaining_recovery_codes(TwoFactor::confirmed_for_user($agent)));
+
                 // An unfinished setup can be cancelled.
                 TwoFactor::create(['user_id' => $cancelling, 'secret' => $new_secret, 'recovery_codes' => []]);
                 $this->assertTrue(Admin_Two_Factor::apply('disable', $cancelling, [])['ok'], $failing);
@@ -445,6 +459,32 @@ class Test_Two_Factor_Enforcement extends WP_UnitTestCase
             Activator::maybe_upgrade();
             $this->assertSame(1, $tried);
             $this->assertEqualsWithDelta(time() + MINUTE_IN_SECONDS, (int) get_option($retry), 5);
+
+            // Another request is trying: it is left to that one.
+            update_option($retry, time());
+            $tried = 0;
+            $lock = 'escalated-two-factor-'.md5(TwoFactor::table());
+            $this->assertSame('1', $wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s, 0)', $lock)));
+            Activator::maybe_upgrade();
+            $wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)', $lock));
+            $this->assertSame(0, $tried);
+
+            // Another one tried after this one read the options.
+            $other = (string) (time() + 30);
+            $taken = false;
+            add_filter('query', static function ($query) use (&$taken, $other, $retry) {
+                global $wpdb;
+                if (! $taken && str_contains($query, 'GET_LOCK')) {
+                    $taken = true;
+                    $wpdb->update($wpdb->options, ['option_value' => $other], ['option_name' => $retry]);
+                }
+
+                return $query;
+            });
+            Activator::maybe_upgrade();
+            $this->assertTrue($taken);
+            $this->assertSame(0, $tried);
+            $this->assertSame($other, get_option($retry));
 
             // Then the change is possible.
             $failing = '';

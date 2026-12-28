@@ -369,7 +369,7 @@ class TwoFactor
     {
         return self::written(\Escalated\Escalated::db()->update(static::table(), [
             'recovery_codes' => static::encode_recovery_codes($codes),
-            'last_used_step' => $step ?? $record->last_used_step ?? null,
+            'last_used_step' => $step ?? $record->last_used_step,
             'updated_at' => current_time('mysql'),
         ], static::as_read($record))) === 1;
     }
@@ -408,9 +408,15 @@ class TwoFactor
      * seconds. The count is on the enrolment's row and changes in one
      * statement, so simultaneous requests cannot exceed the limit. A row that
      * is gone has no code to try and is not limited.
+     *
+     * @throws TwoFactorUnavailable also while has_all_columns() is false, so
+     *                              that every kind of code is refused then.
      */
     public static function count_attempt(object $record, int $limit, int $window): bool
     {
+        if (! property_exists($record, 'last_used_step')) {
+            throw new TwoFactorUnavailable('The two-factor table is incomplete.');
+        }
         $wpdb = \Escalated\Escalated::db();
         $table = static::table();
         $now = time();

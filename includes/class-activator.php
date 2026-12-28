@@ -108,7 +108,7 @@ class Activator
     {
         require_once ABSPATH.'wp-admin/includes/upgrade.php';
 
-        // Set first, so that other requests do not try at the same time.
+        // Set first, so that it is tried again also when this request ends early.
         update_option(self::TWO_FACTOR_RETRY, time() + MINUTE_IN_SECONDS, true);
 
         // Not $wpdb or $charset_collate: the file above makes those the globals.
@@ -135,14 +135,36 @@ class Activator
         }
     }
 
-    /** Try the two-factor table again when that is due. */
+    /** Try the two-factor table again when that is due, in one request at a time. */
     private static function retry_two_factor_table(): void
+    {
+        if (! self::two_factor_retry_is_due()) {
+            return;
+        }
+
+        $db = Escalated::db();
+        $lock = 'escalated-two-factor-'.md5(Models\TwoFactor::table());
+        if ((int) $db->get_var($db->prepare('SELECT GET_LOCK(%s, 0)', $lock)) !== 1) {
+            return;
+        }
+
+        try {
+            // Another request may have tried since this one read the options.
+            wp_cache_delete('alloptions', 'options');
+            if (self::two_factor_retry_is_due()) {
+                self::create_two_factor_table();
+            }
+        } finally {
+            $db->get_var($db->prepare('SELECT RELEASE_LOCK(%s)', $lock));
+        }
+    }
+
+    private static function two_factor_retry_is_due(): bool
     {
         // Not get_option(), which queries for an option that does not exist.
         $retry_at = wp_load_alloptions()[self::TWO_FACTOR_RETRY] ?? null;
-        if ($retry_at !== null && (int) $retry_at <= time()) {
-            self::create_two_factor_table();
-        }
+
+        return $retry_at !== null && (int) $retry_at <= time();
     }
 
     /**
