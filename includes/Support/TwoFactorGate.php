@@ -2,9 +2,12 @@
 
 namespace Escalated\Support;
 
+use Escalated\Escalated;
+use Escalated\Models\AuditLog;
 use Escalated\Models\Setting;
 use Escalated\Models\TwoFactor;
 use Escalated\Services\TicketAccess;
+use Escalated\Services\TwoFactorService;
 use WP_Error;
 
 /**
@@ -188,7 +191,102 @@ final class TwoFactorGate
         return $url === '' ? $fallback : wp_validate_redirect($url, $fallback);
     }
 
-    /** Count a challenge attempt: false past ATTEMPTS_PER_MINUTE a minute. */
+    /**
+     * The field a user filled in (recovery_code or code) and its value, ''
+     * when it is missing or not text.
+     *
+     * @return array{0: string, 1: string}
+     */
+    public static function submitted_code(array $input): array
+    {
+        foreach (['recovery_code', 'code'] as $field) {
+            $value = $input[$field] ?? '';
+            if (! is_string($value)) {
+                return [$field, ''];
+            }
+            $value = trim(sanitize_text_field($value));
+            if ($value !== '') {
+                return [$field, $value];
+            }
+        }
+
+        return ['code', ''];
+    }
+
+    /** Use up a submitted code: true when it is valid for the enrolment. */
+    public static function consume_code(object $record, string $field, string $value): bool
+    {
+        if ($value === '') {
+            return false;
+        }
+
+        return $field === 'recovery_code'
+            ? TwoFactor::consume_recovery_code($record->id, strtoupper($value))
+            : (new TwoFactorService)->verify_and_consume($record, $value);
+    }
+
+    /**
+     * Turn two-factor off for a user. A confirmed enrolment needs a `code` or
+     * `recovery_code`; an unfinished setup does not.
+     *
+     * @return string|null Null when it is off, else the error: code,
+     *                     recovery_code, throttled or failed.
+     */
+    public static function disable(int $user_id, array $input): ?string
+    {
+        return self::change($user_id, $input, 'two_factor.disable_failed', static fn ($record) => $record === null || TwoFactor::delete($record->id));
+    }
+
+    /**
+     * Replace the recovery codes of a confirmed enrolment, which needs a
+     * `code` or `recovery_code`. Returns the same errors as disable().
+     *
+     * @param  string[]  $codes  The new plain codes.
+     */
+    public static function replace_recovery_codes(int $user_id, array $input, array $codes): ?string
+    {
+        return self::change($user_id, $input, 'two_factor.recovery_codes_failed', static fn ($record) => TwoFactor::is_confirmed($record) && TwoFactor::update($record->id, ['recovery_codes' => $codes]));
+    }
+
+    /**
+     * Change a user's enrolment, after using up a submitted code when it is
+     * confirmed.
+     *
+     * @param  string  $refused  The audit action for a refused code.
+     * @param  callable  $change  Gets the locked record or null; false when it fails.
+     */
+    private static function change(int $user_id, array $input, string $refused, callable $change): ?string
+    {
+        // Counted before the transaction, which may roll back.
+        if (! self::allow_attempt($user_id)) {
+            return 'throttled';
+        }
+        [$field, $value] = self::submitted_code($input);
+
+        // One transaction, so a code is not used up when the change fails.
+        $wpdb = Escalated::db();
+        $wpdb->query('START TRANSACTION');
+        $error = 'failed';
+        try {
+            // Locked: an unfinished setup may be confirmed at this moment.
+            $record = TwoFactor::for_user($user_id, true);
+            if (TwoFactor::is_confirmed($record) && ! self::consume_code($record, $field, $value)) {
+                $error = $field;
+            } elseif ($change($record)) {
+                $error = null;
+            }
+        } finally {
+            $wpdb->query($error === null ? 'COMMIT' : 'ROLLBACK');
+        }
+
+        if ($error === $field && $value !== '') {
+            AuditLog::record($refused, 'User', $user_id, null, null, $user_id);
+        }
+
+        return $error;
+    }
+
+    /** Count an attempt with a code: false past ATTEMPTS_PER_MINUTE a minute. */
     public static function allow_attempt(int $user_id): bool
     {
         $key = 'escalated_2fa_attempts_'.$user_id;

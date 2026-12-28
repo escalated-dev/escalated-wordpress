@@ -25,6 +25,29 @@ require $_tests_dir.'/includes/bootstrap.php';
 \Escalated\Activator::activate();
 
 /**
+ * Run the plugin's transactions as savepoints for the rest of a test, so they
+ * do not commit the transaction WP_UnitTestCase rolls back afterwards.
+ */
+function escalated_test_savepoints(): void
+{
+    $open = false;
+    add_filter('query', static function ($query) use (&$open) {
+        if ($query === 'START TRANSACTION') {
+            $open = true;
+
+            return 'SAVEPOINT escalated_test';
+        }
+        if ($open && in_array($query, ['COMMIT', 'ROLLBACK'], true)) {
+            $open = false;
+
+            return ($query === 'COMMIT' ? 'RELEASE' : 'ROLLBACK TO').' SAVEPOINT escalated_test';
+        }
+
+        return $query;
+    });
+}
+
+/**
  * Request a guest verification code through the real service and read it
  * from the email, the way a guest would. Code budgets are lifted for the
  * call so fixtures can create many tickets for one address.

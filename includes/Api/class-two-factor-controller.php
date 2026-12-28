@@ -14,6 +14,7 @@ namespace Escalated\Api;
 use Escalated\Models\AuditLog;
 use Escalated\Models\TwoFactor;
 use Escalated\Services\TwoFactorService;
+use Escalated\Support\TwoFactorGate;
 use WP_REST_Request;
 use WP_REST_Server;
 
@@ -45,7 +46,7 @@ class Two_Factor_Controller extends Base_Controller
                 'callback' => [$this, 'status'],
                 'permission_callback' => [$this, 'authenticated_check'],
             ],
-            // Disable / remove 2FA.
+            // Disable / remove 2FA (a confirmed enrolment needs a code).
             [
                 'methods' => WP_REST_Server::DELETABLE,
                 'callback' => [$this, 'disable'],
@@ -144,6 +145,7 @@ class Two_Factor_Controller extends Base_Controller
             'recovery_codes_remaining' => $record && TwoFactor::is_confirmed($record)
                 ? TwoFactor::remaining_recovery_codes($record)
                 : 0,
+            'disable_requires_code' => true,
         ]);
     }
 
@@ -249,6 +251,10 @@ class Two_Factor_Controller extends Base_Controller
             return $this->error('escalated_two_factor_not_enabled', __('Two-factor authentication is not enabled.', 'escalated'), 422);
         }
 
+        if (! TwoFactorGate::allow_attempt($user_id)) {
+            return $this->code_error('throttled');
+        }
+
         $service = new TwoFactorService;
 
         // Try TOTP first.
@@ -275,7 +281,8 @@ class Two_Factor_Controller extends Base_Controller
 
     /**
      * Regenerate the recovery-code set for an enabled user. Returns the new
-     * plain codes once; the previous set is invalidated.
+     * plain codes once; the previous set is invalidated. Needs a `code` or
+     * `recovery_code`.
      *
      * @param  WP_REST_Request  $request
      * @return \WP_REST_Response|\WP_Error
@@ -292,7 +299,13 @@ class Two_Factor_Controller extends Base_Controller
         $service = new TwoFactorService;
         $recovery_codes = $service->generate_recovery_codes();
 
-        TwoFactor::update($record->id, ['recovery_codes' => $recovery_codes]);
+        $error = TwoFactorGate::replace_recovery_codes($user_id, $request->get_params(), $recovery_codes);
+        if ($error === 'failed') {
+            return $this->error('escalated_two_factor_recovery_codes_failed', __('Failed to replace the recovery codes.', 'escalated'), 500);
+        }
+        if ($error !== null) {
+            return $this->code_error($error);
+        }
 
         return $this->success([
             'recovery_codes' => $recovery_codes,
@@ -300,7 +313,8 @@ class Two_Factor_Controller extends Base_Controller
     }
 
     /**
-     * Disable and remove 2FA for the current user.
+     * Disable and remove 2FA for the current user. A confirmed enrolment
+     * needs a `code` or `recovery_code`.
      *
      * @param  WP_REST_Request  $request
      * @return \WP_REST_Response|\WP_Error
@@ -311,7 +325,13 @@ class Two_Factor_Controller extends Base_Controller
 
         $had_record = TwoFactor::for_user($user_id) !== null;
 
-        TwoFactor::delete_for_user($user_id);
+        $error = TwoFactorGate::disable($user_id, $request->get_params());
+        if ($error === 'failed') {
+            return $this->error('escalated_two_factor_disable_failed', __('Failed to disable two-factor authentication.', 'escalated'), 500);
+        }
+        if ($error !== null) {
+            return $this->code_error($error);
+        }
 
         if ($had_record) {
             AuditLog::record('two_factor.disabled', 'User', $user_id, null, null, $user_id);
@@ -320,6 +340,16 @@ class Two_Factor_Controller extends Base_Controller
         return $this->success([
             'message' => __('Two-factor authentication disabled.', 'escalated'),
         ]);
+    }
+
+    /** The response for a refused code: code, recovery_code or throttled. */
+    private function code_error(string $error): \WP_Error
+    {
+        return match ($error) {
+            'throttled' => $this->error('escalated_rate_limited', __('Too many attempts. Wait a minute and try again.', 'escalated'), 429),
+            'recovery_code' => $this->error('escalated_invalid_recovery_code', __('That recovery code is not valid.', 'escalated'), 422),
+            default => $this->error('escalated_invalid_code', __('Invalid verification code.', 'escalated'), 422),
+        };
     }
 
     /**

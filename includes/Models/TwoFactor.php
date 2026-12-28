@@ -51,15 +51,16 @@ class TwoFactor
      * Get the (single) two-factor record for a user, if any.
      *
      * @param  int  $user_id
+     * @param  bool  $lock  Lock the row until the transaction ends.
      * @return object|null
      */
-    public static function for_user($user_id)
+    public static function for_user($user_id, $lock = false)
     {
         $wpdb = \Escalated\Escalated::db();
         $table = static::table();
 
         return $wpdb->get_row(
-            $wpdb->prepare("SELECT * FROM {$table} WHERE user_id = %d", (int) $user_id)
+            $wpdb->prepare("SELECT * FROM {$table} WHERE user_id = %d".($lock ? ' FOR UPDATE' : ''), (int) $user_id)
         );
     }
 
@@ -248,7 +249,8 @@ class TwoFactor
      *
      * If the code matches a stored hash it is removed from the set and the
      * record persisted, returning true. Otherwise returns false and the set
-     * is left untouched.
+     * is left untouched. The update is conditional on the codes just read,
+     * so two requests racing with one code cannot both pass.
      *
      * @param  int  $id
      * @param  string  $plain_code
@@ -275,16 +277,14 @@ class TwoFactor
 
         $wpdb = \Escalated\Escalated::db();
 
-        $wpdb->update(
+        return $wpdb->update(
             static::table(),
             [
                 'recovery_codes' => wp_json_encode(array_values($hashes)),
                 'updated_at' => current_time('mysql'),
             ],
-            ['id' => (int) $id]
-        );
-
-        return true;
+            ['id' => (int) $id, 'recovery_codes' => $record->recovery_codes]
+        ) === 1;
     }
 
     /**

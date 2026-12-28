@@ -17,7 +17,8 @@ use Escalated\Support\TwoFactorGate;
  *
  * - Escalated > Two-Factor: enrolment for every staff user (agents too):
  *   setup shows the otpauth:// URI and eight recovery codes once, confirm
- *   takes a 6-digit code, disable removes the enrolment. Admins with
+ *   takes a 6-digit code, disable takes a TOTP or recovery code and removes
+ *   the enrolment. Admins with
  *   settings.manage can require two-factor for all staff.
  * - the challenge (a page outside the menu): a TOTP code or a recovery code,
  *   five attempts a minute, after which the user returns to the page they
@@ -145,7 +146,10 @@ class Admin_Two_Factor
                 return ['ok' => true, 'message' => 'enabled'];
 
             case 'disable':
-                TwoFactor::delete_for_user($user_id);
+                $error = TwoFactorGate::disable($user_id, $input);
+                if ($error !== null) {
+                    return ['ok' => false, 'error' => $error];
+                }
                 AuditLog::record('two_factor.disabled', 'User', $user_id);
 
                 return ['ok' => true, 'message' => 'disabled'];
@@ -177,20 +181,13 @@ class Admin_Two_Factor
             return add_query_arg('error', 'throttled', $back);
         }
 
-        $recovery = trim(sanitize_text_field((string) ($input['recovery_code'] ?? '')));
-        $code = trim(sanitize_text_field((string) ($input['code'] ?? '')));
-        if ($recovery === '' && $code === '') {
-            return add_query_arg('error', 'code', $back);
-        }
+        [$field, $value] = TwoFactorGate::submitted_code($input);
+        if (! TwoFactorGate::consume_code($record, $field, $value)) {
+            if ($value !== '') {
+                AuditLog::record('two_factor.challenge_failed', 'User', $user_id);
+            }
 
-        $passed = $recovery !== ''
-            ? TwoFactor::consume_recovery_code($record->id, strtoupper($recovery))
-            : (new TwoFactorService)->verify_and_consume($record, $code);
-
-        if (! $passed) {
-            AuditLog::record('two_factor.challenge_failed', 'User', $user_id);
-
-            return add_query_arg('error', $recovery !== '' ? 'recovery_code' : 'code', $back);
+            return add_query_arg('error', $field, $back);
         }
 
         TwoFactorGate::mark_passed($user_id);

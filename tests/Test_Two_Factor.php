@@ -17,6 +17,7 @@ class Test_Two_Factor extends WP_UnitTestCase
     public function set_up(): void
     {
         parent::set_up();
+        escalated_test_savepoints();
 
         \Escalated\Activator::activate();
         // The two-factor routes answer 404 while the switch is off.
@@ -231,6 +232,42 @@ class Test_Two_Factor extends WP_UnitTestCase
         $this->assertSame(0, TwoFactor::remaining_recovery_codes(TwoFactor::find($id)));
     }
 
+    public function test_recovery_code_is_refused_when_the_row_changed_after_it_was_read(): void
+    {
+        $id = TwoFactor::create([
+            'user_id' => 6,
+            'secret' => 'SECRETSECRETSECR',
+            'recovery_codes' => ['AAAA1111-BBBB2222', 'CCCC3333-DDDD4444'],
+        ]);
+        TwoFactor::confirm($id);
+
+        // Run another request between the read and the write.
+        $between = static function (callable $other): void {
+            $done = false;
+            add_filter('query', static function ($query) use (&$done, $other) {
+                if (! $done && str_starts_with($query, 'UPDATE `'.TwoFactor::table().'`')) {
+                    $done = true;
+                    $other();
+                }
+
+                return $query;
+            });
+        };
+
+        $first = null;
+        $between(static function () use ($id, &$first): void {
+            $first = TwoFactor::consume_recovery_code($id, 'AAAA1111-BBBB2222');
+        });
+        $this->assertFalse(TwoFactor::consume_recovery_code($id, 'AAAA1111-BBBB2222'));
+        $this->assertTrue($first);
+        $this->assertSame(1, TwoFactor::remaining_recovery_codes(TwoFactor::find($id)));
+
+        $between(static fn () => TwoFactor::delete($id));
+        $this->assertFalse(TwoFactor::consume_recovery_code($id, 'CCCC3333-DDDD4444'));
+        $this->assertNull(TwoFactor::find($id));
+        $this->assertFalse(TwoFactor::consume_recovery_code($id, 'CCCC3333-DDDD4444'));
+    }
+
     public function test_recovery_code_match_is_case_insensitive(): void
     {
         $id = TwoFactor::create([
@@ -365,9 +402,9 @@ class Test_Two_Factor extends WP_UnitTestCase
         );
         $this->assertSame(422, $verify->get_status());
 
-        // 5. Disable.
+        // 5. Disable, with an unused code.
         $disable = $this->server->dispatch(
-            $this->request('DELETE', '/escalated/v1/admin/two-factor', $token)
+            $this->request('DELETE', '/escalated/v1/admin/two-factor', $token, ['recovery_code' => $recovery_codes[1]])
         );
         $this->assertSame(200, $disable->get_status());
 
@@ -375,6 +412,72 @@ class Test_Two_Factor extends WP_UnitTestCase
             $this->request('GET', '/escalated/v1/admin/two-factor', $token)
         )->get_data();
         $this->assertFalse($status['enabled']);
+    }
+
+    public function test_disable_needs_a_valid_code(): void
+    {
+        [$user_id, $token] = $this->authed_user();
+        $id = TwoFactor::create([
+            'user_id' => $user_id,
+            'secret' => $this->service()->generate_secret(),
+            'recovery_codes' => ['AAAA1111-BBBB2222'],
+        ]);
+        TwoFactor::confirm($id);
+
+        $status = $this->server->dispatch($this->request('GET', '/escalated/v1/admin/two-factor', $token));
+        $this->assertTrue($status->get_data()['disable_requires_code']);
+
+        foreach ([
+            [[], 'escalated_invalid_code'],
+            [['code' => 'abcdef'], 'escalated_invalid_code'],
+            [['code' => ['1']], 'escalated_invalid_code'],
+            [['recovery_code' => 'CCCC3333-DDDD4444'], 'escalated_invalid_recovery_code'],
+            [['recovery_code' => ['1']], 'escalated_invalid_recovery_code'],
+        ] as [$body, $error]) {
+            $response = $this->server->dispatch($this->request('DELETE', '/escalated/v1/admin/two-factor', $token, $body));
+            $this->assertSame(422, $response->get_status());
+            $this->assertSame($error, $response->get_data()['code']);
+        }
+
+        // Five attempts a minute: the sixth is refused, even with a valid code.
+        $response = $this->server->dispatch($this->request('DELETE', '/escalated/v1/admin/two-factor', $token, ['recovery_code' => 'AAAA1111-BBBB2222']));
+        $this->assertSame(429, $response->get_status());
+        $this->assertNotNull(TwoFactor::confirmed_for_user($user_id));
+        $this->assertSame(1, TwoFactor::remaining_recovery_codes(TwoFactor::find($id)));
+    }
+
+    public function test_the_code_routes_share_one_limit(): void
+    {
+        [$user_id, $token] = $this->authed_user();
+        $id = TwoFactor::create([
+            'user_id' => $user_id,
+            'secret' => $this->service()->generate_secret(),
+            'recovery_codes' => ['AAAA1111-BBBB2222'],
+        ]);
+        TwoFactor::confirm($id);
+        $routes = [['POST', '/verify'], ['POST', '/recovery-codes'], ['DELETE', '']];
+
+        foreach ([0, 0, 0, 1, 2] as $i) {
+            $response = $this->server->dispatch($this->request($routes[$i][0], '/escalated/v1/admin/two-factor'.$routes[$i][1], $token, ['code' => 'abcdef']));
+            $this->assertSame(422, $response->get_status());
+        }
+        foreach ($routes as [$method, $path]) {
+            $response = $this->server->dispatch($this->request($method, '/escalated/v1/admin/two-factor'.$path, $token, ['code' => 'AAAA1111-BBBB2222']));
+            $this->assertSame(429, $response->get_status());
+        }
+        $this->assertSame(1, TwoFactor::remaining_recovery_codes(TwoFactor::confirmed_for_user($user_id)));
+    }
+
+    public function test_disable_removes_an_unfinished_setup_without_a_code(): void
+    {
+        [$user_id, $token] = $this->authed_user();
+        $this->server->dispatch($this->request('POST', '/escalated/v1/admin/two-factor/setup', $token));
+        $this->assertNotNull(TwoFactor::pending_for_user($user_id));
+
+        $response = $this->server->dispatch($this->request('DELETE', '/escalated/v1/admin/two-factor', $token));
+
+        $this->assertSame(200, $response->get_status());
+        $this->assertNull(TwoFactor::for_user($user_id));
     }
 
     public function test_confirm_rejects_wrong_code(): void
@@ -432,16 +535,28 @@ class Test_Two_Factor extends WP_UnitTestCase
         [$user_id, $token] = $this->authed_user();
 
         // Enable directly through the model for a focused test.
+        $secret = $this->service()->generate_secret();
         $id = TwoFactor::create([
             'user_id' => $user_id,
-            'secret' => $this->service()->generate_secret(),
+            'secret' => $secret,
             'recovery_codes' => ['OLDOLDOL-DOLDOLDO'],
         ]);
         TwoFactor::confirm($id);
 
-        $response = $this->server->dispatch(
-            $this->request('POST', '/escalated/v1/admin/two-factor/recovery-codes', $token)
-        );
+        $route = '/escalated/v1/admin/two-factor/recovery-codes';
+        foreach ([
+            [[], 'escalated_invalid_code'],
+            [['code' => 'abcdef'], 'escalated_invalid_code'],
+            [['recovery_code' => 'CCCC3333-DDDD4444'], 'escalated_invalid_recovery_code'],
+        ] as [$body, $error]) {
+            $response = $this->server->dispatch($this->request('POST', $route, $token, $body));
+            $this->assertSame(422, $response->get_status());
+            $this->assertSame($error, $response->get_data()['code']);
+        }
+        $this->assertSame(1, TwoFactor::remaining_recovery_codes(TwoFactor::find($id)));
+
+        $code = $this->service()->generate_totp($secret, (int) floor(time() / 30));
+        $response = $this->server->dispatch($this->request('POST', $route, $token, ['code' => $code]));
 
         $this->assertSame(200, $response->get_status());
         $new_codes = $response->get_data()['recovery_codes'];

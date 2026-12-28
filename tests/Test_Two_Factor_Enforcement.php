@@ -22,6 +22,7 @@ class Test_Two_Factor_Enforcement extends WP_UnitTestCase
     public function set_up(): void
     {
         parent::set_up();
+        escalated_test_savepoints();
         \Escalated\Activator::activate();
         global $wp_rest_server;
         $this->server = $wp_rest_server = new WP_REST_Server;
@@ -256,7 +257,52 @@ class Test_Two_Factor_Enforcement extends WP_UnitTestCase
         // Confirming passes the challenge for this session.
         $this->assertNull($this->visit('escalated'));
 
-        $this->assertTrue(Admin_Two_Factor::apply('disable', $agent, [])['ok']);
+        // The screen asks for the code that disabling needs.
+        ob_start();
+        (new Admin_Two_Factor)->render();
+        $html = ob_get_clean();
+        $this->assertStringContainsString('id="escalated-2fa-disable-code" name="code"', $html);
+        $this->assertStringContainsString('id="escalated-2fa-disable-recovery" name="recovery_code"', $html);
+        $this->assertTrue(Admin_Two_Factor::apply('disable', $agent, ['code' => $this->code($secret, 1)])['ok']);
+        $this->assertNull(TwoFactor::for_user($agent));
+    }
+
+    public function test_disabling_without_a_valid_code_is_refused(): void
+    {
+        $this->on();
+        $agent = $this->factory->user->create(['role' => 'escalated_agent']);
+        [$secret, $codes] = $this->enrol($agent);
+        $this->login($agent);
+
+        $this->assertSame('code', Admin_Two_Factor::apply('disable', $agent, [])['error'] ?? null);
+        $this->assertSame('code', Admin_Two_Factor::apply('disable', $agent, ['code' => 'abcdef'])['error']);
+        $this->assertSame('recovery_code', Admin_Two_Factor::apply('disable', $agent, ['recovery_code' => 'AAAA'])['error']);
+
+        // A code that passed the challenge does not work again.
+        $code = $this->code($secret);
+        $this->assertStringNotContainsString('error=', Admin_Two_Factor::verify($agent, ['code' => $code]));
+        $this->assertSame('code', Admin_Two_Factor::apply('disable', $agent, ['code' => $code])['error']);
+
+        // The challenge and disabling share five attempts a minute.
+        $this->assertSame('throttled', Admin_Two_Factor::apply('disable', $agent, ['recovery_code' => $codes[0]])['error']);
+        $this->assertStringContainsString('error=throttled', Admin_Two_Factor::verify($agent, ['recovery_code' => $codes[0]]));
+        $this->assertSame(8, TwoFactor::remaining_recovery_codes(TwoFactor::confirmed_for_user($agent)));
+    }
+
+    public function test_disabling_takes_a_recovery_code_and_keeps_it_when_the_removal_fails(): void
+    {
+        $this->on();
+        $agent = $this->factory->user->create(['role' => 'escalated_agent']);
+        [, $codes] = $this->enrol($agent);
+        $this->login($agent);
+
+        $fail = static fn ($query) => str_starts_with($query, 'DELETE FROM `'.TwoFactor::table().'`') ? '' : $query;
+        add_filter('query', $fail);
+        $this->assertSame('failed', Admin_Two_Factor::apply('disable', $agent, ['recovery_code' => $codes[0]])['error']);
+        remove_filter('query', $fail);
+        $this->assertSame(8, TwoFactor::remaining_recovery_codes(TwoFactor::confirmed_for_user($agent)));
+
+        $this->assertTrue(Admin_Two_Factor::apply('disable', $agent, ['recovery_code' => strtolower($codes[0])])['ok']);
         $this->assertNull(TwoFactor::for_user($agent));
     }
 
