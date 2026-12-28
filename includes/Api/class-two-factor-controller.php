@@ -14,6 +14,8 @@ namespace Escalated\Api;
 use Escalated\Models\AuditLog;
 use Escalated\Models\TwoFactor;
 use Escalated\Services\TwoFactorService;
+use Escalated\Support\TwoFactorGate;
+use Escalated\Support\TwoFactorUnavailable;
 use WP_REST_Request;
 use WP_REST_Server;
 
@@ -42,13 +44,13 @@ class Two_Factor_Controller extends Base_Controller
         register_rest_route($this->namespace, '/'.$this->rest_base, [
             [
                 'methods' => WP_REST_Server::READABLE,
-                'callback' => [$this, 'status'],
+                'callback' => $this->guarded('status'),
                 'permission_callback' => [$this, 'authenticated_check'],
             ],
-            // Disable / remove 2FA.
+            // Disable / remove 2FA (a confirmed enrolment needs a code).
             [
                 'methods' => WP_REST_Server::DELETABLE,
-                'callback' => [$this, 'disable'],
+                'callback' => $this->guarded('disable'),
                 'permission_callback' => [$this, 'authenticated_check'],
             ],
         ]);
@@ -57,7 +59,7 @@ class Two_Factor_Controller extends Base_Controller
         register_rest_route($this->namespace, '/'.$this->rest_base.'/setup', [
             [
                 'methods' => WP_REST_Server::CREATABLE,
-                'callback' => [$this, 'setup'],
+                'callback' => $this->guarded('setup'),
                 'permission_callback' => [$this, 'authenticated_check'],
             ],
         ]);
@@ -66,7 +68,7 @@ class Two_Factor_Controller extends Base_Controller
         register_rest_route($this->namespace, '/'.$this->rest_base.'/confirm', [
             [
                 'methods' => WP_REST_Server::CREATABLE,
-                'callback' => [$this, 'confirm'],
+                'callback' => $this->guarded('confirm'),
                 'permission_callback' => [$this, 'authenticated_check'],
                 'args' => [
                     'code' => [
@@ -82,7 +84,7 @@ class Two_Factor_Controller extends Base_Controller
         register_rest_route($this->namespace, '/'.$this->rest_base.'/verify', [
             [
                 'methods' => WP_REST_Server::CREATABLE,
-                'callback' => [$this, 'verify'],
+                'callback' => $this->guarded('verify'),
                 'permission_callback' => [$this, 'authenticated_check'],
                 'args' => [
                     'code' => [
@@ -98,10 +100,22 @@ class Two_Factor_Controller extends Base_Controller
         register_rest_route($this->namespace, '/'.$this->rest_base.'/recovery-codes', [
             [
                 'methods' => WP_REST_Server::CREATABLE,
-                'callback' => [$this, 'regenerate_recovery_codes'],
+                'callback' => $this->guarded('regenerate_recovery_codes'),
                 'permission_callback' => [$this, 'authenticated_check'],
             ],
         ]);
+    }
+
+    /** A route's handler, answering 500 when the enrolment cannot be read or saved. */
+    private function guarded(string $method): \Closure
+    {
+        return function (WP_REST_Request $request) use ($method) {
+            try {
+                return $this->$method($request);
+            } catch (TwoFactorUnavailable) {
+                return $this->error('escalated_two_factor_failed', __('Something went wrong.', 'escalated'), 500);
+            }
+        };
     }
 
     /**
@@ -144,6 +158,7 @@ class Two_Factor_Controller extends Base_Controller
             'recovery_codes_remaining' => $record && TwoFactor::is_confirmed($record)
                 ? TwoFactor::remaining_recovery_codes($record)
                 : 0,
+            'disable_requires_code' => TwoFactor::is_confirmed($record),
         ]);
     }
 
@@ -215,13 +230,16 @@ class Two_Factor_Controller extends Base_Controller
             return $this->error('escalated_no_pending_setup', __('No pending two-factor setup found.', 'escalated'), 422);
         }
 
-        $service = new TwoFactorService;
+        $step = (new TwoFactorService)->accepted_step($record, $code);
 
-        if (! $service->verify_and_consume($record, $code)) {
+        if ($step === null) {
             return $this->error('escalated_invalid_code', __('Invalid verification code.', 'escalated'), 422);
         }
 
-        TwoFactor::confirm($record->id);
+        // Confirmed, cancelled or replaced since it was read.
+        if (! TwoFactor::confirm($record, $step)) {
+            return $this->error('escalated_no_pending_setup', __('No pending two-factor setup found.', 'escalated'), 422);
+        }
 
         AuditLog::record('two_factor.enabled', 'User', $user_id, null, null, $user_id);
 
@@ -249,6 +267,10 @@ class Two_Factor_Controller extends Base_Controller
             return $this->error('escalated_two_factor_not_enabled', __('Two-factor authentication is not enabled.', 'escalated'), 422);
         }
 
+        if (! TwoFactorGate::allow_attempt($record)) {
+            return $this->code_error('throttled');
+        }
+
         $service = new TwoFactorService;
 
         // Try TOTP first.
@@ -260,9 +282,8 @@ class Two_Factor_Controller extends Base_Controller
         }
 
         // Fall back to a single-use recovery code.
-        if (TwoFactor::consume_recovery_code($record->id, $code)) {
-            $remaining = TwoFactor::remaining_recovery_codes(TwoFactor::find($record->id));
-
+        $remaining = TwoFactor::use_recovery_code((int) $record->id, $code);
+        if ($remaining !== null) {
             return $this->success([
                 'verified' => true,
                 'method' => 'recovery_code',
@@ -275,7 +296,8 @@ class Two_Factor_Controller extends Base_Controller
 
     /**
      * Regenerate the recovery-code set for an enabled user. Returns the new
-     * plain codes once; the previous set is invalidated.
+     * plain codes once; the previous set is invalidated. Needs a `code` or
+     * `recovery_code`.
      *
      * @param  WP_REST_Request  $request
      * @return \WP_REST_Response|\WP_Error
@@ -283,16 +305,19 @@ class Two_Factor_Controller extends Base_Controller
     public function regenerate_recovery_codes($request)
     {
         $user_id = $this->resolve_user_id($request);
-        $record = TwoFactor::confirmed_for_user($user_id);
-
-        if (! $record) {
-            return $this->error('escalated_two_factor_not_enabled', __('Two-factor authentication is not enabled.', 'escalated'), 422);
-        }
-
         $service = new TwoFactorService;
         $recovery_codes = $service->generate_recovery_codes();
 
-        TwoFactor::update($record->id, ['recovery_codes' => $recovery_codes]);
+        $error = TwoFactorGate::replace_recovery_codes($user_id, $this->body_params($request), $recovery_codes);
+        if ($error === 'not_enabled') {
+            return $this->error('escalated_two_factor_not_enabled', __('Two-factor authentication is not enabled.', 'escalated'), 422);
+        }
+        if ($error === 'failed') {
+            return $this->error('escalated_two_factor_recovery_codes_failed', __('Failed to replace the recovery codes.', 'escalated'), 500);
+        }
+        if ($error !== null) {
+            return $this->code_error($error);
+        }
 
         return $this->success([
             'recovery_codes' => $recovery_codes,
@@ -300,7 +325,8 @@ class Two_Factor_Controller extends Base_Controller
     }
 
     /**
-     * Disable and remove 2FA for the current user.
+     * Disable and remove 2FA for the current user. A confirmed enrolment
+     * needs a `code` or `recovery_code`.
      *
      * @param  WP_REST_Request  $request
      * @return \WP_REST_Response|\WP_Error
@@ -309,17 +335,40 @@ class Two_Factor_Controller extends Base_Controller
     {
         $user_id = $this->resolve_user_id($request);
 
-        $had_record = TwoFactor::for_user($user_id) !== null;
-
-        TwoFactor::delete_for_user($user_id);
-
-        if ($had_record) {
-            AuditLog::record('two_factor.disabled', 'User', $user_id, null, null, $user_id);
+        $error = TwoFactorGate::disable($user_id, $this->body_params($request));
+        if ($error === 'failed') {
+            return $this->error('escalated_two_factor_disable_failed', __('Failed to disable two-factor authentication.', 'escalated'), 500);
+        }
+        if ($error !== null) {
+            return $this->code_error($error);
         }
 
         return $this->success([
             'message' => __('Two-factor authentication disabled.', 'escalated'),
         ]);
+    }
+
+    /** The JSON or form body, without the query string: a URL ends up in logs. */
+    private function body_params(WP_REST_Request $request): array
+    {
+        if ($request->is_json_content_type()) {
+            return (array) $request->get_json_params();
+        }
+        // WordPress parses the form body of a DELETE only when it is asked
+        // for the merged parameters.
+        $request->get_params();
+
+        return $request->get_body_params();
+    }
+
+    /** The response for a refused code: code, recovery_code or throttled. */
+    private function code_error(string $error): \WP_Error
+    {
+        return match ($error) {
+            'throttled' => $this->error('escalated_rate_limited', __('Too many attempts. Wait a minute and try again.', 'escalated'), 429),
+            'recovery_code' => $this->error('escalated_invalid_recovery_code', __('That recovery code is not valid.', 'escalated'), 422),
+            default => $this->error('escalated_invalid_code', __('Invalid verification code.', 'escalated'), 422),
+        };
     }
 
     /**

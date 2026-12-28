@@ -278,7 +278,7 @@ class Test_Secrets_Never_Serialized extends WP_UnitTestCase
         $this->assertTrue($status->get_data()['enabled']);
         $this->assert_no_secrets((string) wp_json_encode($status->get_data()), $stored);
 
-        $regen = $this->server->dispatch($this->rest('POST', '/escalated/v1/admin/two-factor/recovery-codes', $bearer));
+        $regen = $this->server->dispatch($this->rest('POST', '/escalated/v1/admin/two-factor/recovery-codes', $bearer, ['recovery_code' => $setup->get_data()['recovery_codes'][0]]));
         $this->assertSame(200, $regen->get_status());
         $new_hashes = (array) json_decode((string) TwoFactor::for_user($user_id)->recovery_codes, true);
         $this->assertNotEmpty($new_hashes);

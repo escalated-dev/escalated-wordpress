@@ -48,6 +48,8 @@ $form = static function (string $action, string $label, string $class = 'button'
             <?php
         $errors = [
             'code' => __('Invalid verification code.', 'escalated'),
+            'recovery_code' => __('That recovery code is not valid.', 'escalated'),
+            'throttled' => __('Too many attempts. Wait a minute and try again.', 'escalated'),
             'no_pending' => __('No pending two-factor setup found.', 'escalated'),
             'already_enabled' => __('Two-factor authentication is already enabled. Disable it first to set it up again.', 'escalated'),
         ];
@@ -74,7 +76,20 @@ $form = static function (string $action, string $label, string $class = 'button'
 
     <?php if ($enabled) { ?>
         <p><strong><?php esc_html_e('Two-factor authentication is on for your account.', 'escalated'); ?></strong></p>
-        <?php $form('disable', __('Disable', 'escalated'), 'button button-link-delete'); ?>
+        <form method="post">
+            <input type="hidden" name="escalated_two_factor_action" value="disable">
+            <?php wp_nonce_field('escalated_two_factor_disable', '_escalated_nonce'); ?>
+            <p><?php esc_html_e('To turn it off, enter a code from your authenticator app or a recovery code.', 'escalated'); ?></p>
+            <p>
+                <label for="escalated-2fa-disable-code"><?php esc_html_e('Code from your authenticator app', 'escalated'); ?></label><br>
+                <input type="text" id="escalated-2fa-disable-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6">
+            </p>
+            <p>
+                <label for="escalated-2fa-disable-recovery"><?php esc_html_e('Or a recovery code', 'escalated'); ?></label><br>
+                <input type="text" id="escalated-2fa-disable-recovery" name="recovery_code" autocomplete="off">
+            </p>
+            <?php submit_button(__('Disable', 'escalated'), 'button-link-delete', 'submit', false); ?>
+        </form>
     <?php } elseif ($pending) { ?>
         <form method="post">
             <input type="hidden" name="escalated_two_factor_action" value="confirm">

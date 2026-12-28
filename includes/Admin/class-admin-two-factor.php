@@ -9,6 +9,7 @@ use Escalated\Services\TicketAccess;
 use Escalated\Services\TwoFactorService;
 use Escalated\Support\AccessFeatures;
 use Escalated\Support\TwoFactorGate;
+use Escalated\Support\TwoFactorUnavailable;
 
 /**
  * The two-factor screens, only while two-factor is switched on
@@ -17,7 +18,8 @@ use Escalated\Support\TwoFactorGate;
  *
  * - Escalated > Two-Factor: enrolment for every staff user (agents too):
  *   setup shows the otpauth:// URI and eight recovery codes once, confirm
- *   takes a 6-digit code, disable removes the enrolment. Admins with
+ *   takes a 6-digit code, disable takes a TOTP or recovery code and removes
+ *   the enrolment. Admins with
  *   settings.manage can require two-factor for all staff.
  * - the challenge (a page outside the menu): a TOTP code or a recovery code,
  *   five attempts a minute, after which the user returns to the page they
@@ -42,7 +44,11 @@ class Admin_Two_Factor
             wp_die(esc_html__('Permission denied.', 'escalated'), 403);
         }
 
-        $record = TwoFactor::for_user($user_id);
+        try {
+            $record = TwoFactor::for_user($user_id);
+        } catch (TwoFactorUnavailable) {
+            wp_die(esc_html__('Something went wrong.', 'escalated'), 500);
+        }
         $enabled = TwoFactor::is_confirmed($record);
         $pending = $record !== null && ! $enabled;
         $required = TwoFactorGate::required();
@@ -65,6 +71,12 @@ class Admin_Two_Factor
         self::require_enabled();
         $action = admin_url('admin.php?page='.TwoFactorGate::CHALLENGE_PAGE);
         $error = isset($_GET['error']) ? sanitize_key(wp_unslash($_GET['error'])) : '';
+        try {
+            TwoFactor::confirmed_for_user(get_current_user_id());
+        } catch (TwoFactorUnavailable) {
+            // Also sends users without an enrolment here (TwoFactorGate::denial).
+            $error = 'failed';
+        }
 
         include ESCALATED_PLUGIN_DIR.'templates/admin/two-factor-challenge.php';
     }
@@ -106,6 +118,16 @@ class Admin_Two_Factor
      */
     public static function apply(string $action, int $user_id, array $input): array
     {
+        try {
+            return self::perform($action, $user_id, $input);
+        } catch (TwoFactorUnavailable) {
+            return ['ok' => false, 'error' => 'failed'];
+        }
+    }
+
+    /** @return array{ok: bool, message?: string, error?: string} */
+    private static function perform(string $action, int $user_id, array $input): array
+    {
         $service = new TwoFactorService;
 
         switch ($action) {
@@ -116,7 +138,9 @@ class Admin_Two_Factor
                 TwoFactor::delete_pending_for_user($user_id);
                 $secret = $service->generate_secret();
                 $codes = $service->generate_recovery_codes();
-                TwoFactor::create(['user_id' => $user_id, 'secret' => $secret, 'recovery_codes' => $codes]);
+                if (TwoFactor::create(['user_id' => $user_id, 'secret' => $secret, 'recovery_codes' => $codes]) === false) {
+                    return ['ok' => false, 'error' => 'failed'];
+                }
                 $user = get_userdata($user_id);
                 set_transient(self::SETUP_TRANSIENT.$user_id, [
                     'qr_uri' => $service->generate_qr_uri($secret, $user ? $user->user_email : (string) $user_id),
@@ -134,10 +158,13 @@ class Admin_Two_Factor
                 if (! $record) {
                     return ['ok' => false, 'error' => 'no_pending'];
                 }
-                if (! $service->verify_and_consume($record, $code)) {
+                $step = $service->accepted_step($record, $code);
+                if ($step === null) {
                     return ['ok' => false, 'error' => 'code'];
                 }
-                TwoFactor::confirm($record->id);
+                if (! TwoFactor::confirm($record, $step)) {
+                    return ['ok' => false, 'error' => 'no_pending'];
+                }
                 // The code just entered proves the second factor for this session.
                 TwoFactorGate::mark_passed($user_id);
                 AuditLog::record('two_factor.enabled', 'User', $user_id);
@@ -145,8 +172,10 @@ class Admin_Two_Factor
                 return ['ok' => true, 'message' => 'enabled'];
 
             case 'disable':
-                TwoFactor::delete_for_user($user_id);
-                AuditLog::record('two_factor.disabled', 'User', $user_id);
+                $error = TwoFactorGate::disable($user_id, $input);
+                if ($error !== null) {
+                    return ['ok' => false, 'error' => $error];
+                }
 
                 return ['ok' => true, 'message' => 'disabled'];
 
@@ -169,28 +198,30 @@ class Admin_Two_Factor
     public static function verify(int $user_id, array $input): string
     {
         $back = admin_url('admin.php?page='.TwoFactorGate::CHALLENGE_PAGE);
+        try {
+            return self::challenge($user_id, $input, $back);
+        } catch (TwoFactorUnavailable) {
+            return add_query_arg('error', 'failed', $back);
+        }
+    }
+
+    private static function challenge(int $user_id, array $input, string $back): string
+    {
         $record = TwoFactor::confirmed_for_user($user_id);
         if (! $record) {
             return TwoFactorGate::take_intended($user_id);
         }
-        if (! TwoFactorGate::allow_attempt($user_id)) {
+        if (! TwoFactorGate::allow_attempt($record)) {
             return add_query_arg('error', 'throttled', $back);
         }
 
-        $recovery = trim(sanitize_text_field((string) ($input['recovery_code'] ?? '')));
-        $code = trim(sanitize_text_field((string) ($input['code'] ?? '')));
-        if ($recovery === '' && $code === '') {
-            return add_query_arg('error', 'code', $back);
-        }
+        [$field, $value] = TwoFactorGate::submitted_code($input);
+        if (! TwoFactorGate::consume_code($record, $field, $value)) {
+            if ($value !== '') {
+                AuditLog::record('two_factor.challenge_failed', 'User', $user_id);
+            }
 
-        $passed = $recovery !== ''
-            ? TwoFactor::consume_recovery_code($record->id, strtoupper($recovery))
-            : (new TwoFactorService)->verify_and_consume($record, $code);
-
-        if (! $passed) {
-            AuditLog::record('two_factor.challenge_failed', 'User', $user_id);
-
-            return add_query_arg('error', $recovery !== '' ? 'recovery_code' : 'code', $back);
+            return add_query_arg('error', $field, $back);
         }
 
         TwoFactorGate::mark_passed($user_id);

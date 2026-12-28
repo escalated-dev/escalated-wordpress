@@ -336,6 +336,7 @@ class Test_Audit_Log extends WP_UnitTestCase
         $setup = $this->server->dispatch($this->json_request('POST', '/escalated/v1/admin/two-factor/setup', null, $bearer));
         $this->assertSame(201, $setup->get_status());
         $secret = $setup->get_data()['secret'];
+        $recovery_code = $setup->get_data()['recovery_codes'][0];
 
         $code = $service->generate_totp($secret, (int) floor(time() / 30));
         $confirm = $this->server->dispatch($this->json_request('POST', '/escalated/v1/admin/two-factor/confirm', ['code' => $code], $bearer));
@@ -347,7 +348,7 @@ class Test_Audit_Log extends WP_UnitTestCase
         $this->assertSame($user_id, (int) $enable_row->auditable_id);
         $this->assertSame($user_id, (int) $enable_row->user_id);
 
-        $disable = $this->server->dispatch($this->json_request('DELETE', '/escalated/v1/admin/two-factor', null, $bearer));
+        $disable = $this->server->dispatch($this->json_request('DELETE', '/escalated/v1/admin/two-factor', ['recovery_code' => $recovery_code], $bearer));
         $this->assertSame(200, $disable->get_status());
         $this->assertSame(1, $this->count_action('two_factor.disabled'));
     }
