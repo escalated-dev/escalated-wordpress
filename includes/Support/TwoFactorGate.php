@@ -285,7 +285,8 @@ final class TwoFactorGate
      * Change a user's enrolment, with a valid code when it is confirmed. The
      * code is checked but not recorded: the change happens in one statement
      * and only if the enrolment is still as it was read, so a code used, or a
-     * setup confirmed, at the same moment is checked again.
+     * setup confirmed, at the same moment is checked again. An enrolment that
+     * replaced it at that moment is left alone.
      *
      * @param  string  $refused  The audit action for a refused code.
      * @param  callable  $change  Gets the record or null, and the time step of
@@ -299,8 +300,13 @@ final class TwoFactorGate
             }
             [$field, $value] = self::submitted_code($input);
 
+            $id = null;
             for ($try = 0; $try < 3; $try++) {
                 $record = TwoFactor::for_user($user_id);
+                if ($try > 0 && $record !== null && $record->id !== $id) {
+                    break;
+                }
+                $id = $record?->id;
                 $step = null;
                 if (TwoFactor::is_confirmed($record)) {
                     if ($field === 'code') {

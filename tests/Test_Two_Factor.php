@@ -695,6 +695,21 @@ class Test_Two_Factor extends WP_UnitTestCase
         $this->before_the_change(static fn () => TwoFactor::confirm($id));
         $this->assertSame('code', TwoFactorGate::disable($user_id, []));
         $this->assertNotNull(TwoFactor::confirmed_for_user($user_id));
+
+        // It is replaced by a new one, which stays, or removed.
+        [$user_id] = $this->authed_user();
+        $setup = ['user_id' => $user_id, 'secret' => $this->service()->generate_secret(), 'recovery_codes' => []];
+        $id = TwoFactor::create($setup);
+        $new = null;
+        $this->before_the_change(static function () use ($id, $setup, &$new): void {
+            TwoFactor::delete($id);
+            $new = TwoFactor::create($setup);
+        });
+        $this->assertSame('failed', TwoFactorGate::disable($user_id, []));
+        $this->assertSame((int) $new, (int) TwoFactor::for_user($user_id)?->id);
+        $this->before_the_change(static fn () => TwoFactor::delete($new));
+        $this->assertNull(TwoFactorGate::disable($user_id, []));
+        $this->assertNull(TwoFactor::for_user($user_id));
     }
 
     public function test_replacing_the_recovery_codes_uses_up_the_code(): void
