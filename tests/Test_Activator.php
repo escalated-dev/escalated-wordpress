@@ -476,6 +476,24 @@ class Test_Activator extends WP_UnitTestCase
     }
 
     /**
+     * Reading the row works without the column, so only its use notices it.
+     */
+    public function test_a_missing_step_column_is_added_after_a_code_was_refused(): void
+    {
+        $this->on_own_tables(function (wpdb $connection): void {
+            TwoFactor::set_up(1, 'JBSWY3DPEHPK3PXP', []);
+            $connection->query('ALTER TABLE '.TwoFactor::table().' DROP COLUMN last_used_step');
+            try {
+                TwoFactor::count_attempt(TwoFactor::for_user(1), 5, 60);
+                $this->fail('counted on an incomplete table');
+            } catch (TwoFactorUnavailable) {
+                Activator::maybe_upgrade();
+            }
+            $this->assertTrue(TwoFactor::has_all_columns());
+        });
+    }
+
+    /**
      * Tables that are only created by a retry get their rows, and roles that
      * an admin changed stay as they are.
      */

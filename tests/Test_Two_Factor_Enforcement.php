@@ -291,6 +291,26 @@ class Test_Two_Factor_Enforcement extends WP_UnitTestCase
         $this->assertSame(8, TwoFactor::remaining_recovery_codes(TwoFactor::confirmed_for_user($agent)));
     }
 
+    public function test_a_setup_that_was_cancelled_or_replaced_since_it_was_read_is_not_confirmed(): void
+    {
+        $user = $this->factory->user->create(['role' => 'escalated_agent']);
+        foreach (['cancelled', 'replaced'] as $change) {
+            $this->assertTrue(TwoFactor::set_up($user, 'JBSWY3DPEHPK3PXP', []));
+            $read = TwoFactor::pending_for_user($user);
+            $change === 'cancelled' ? TwoFactor::empty_as_read($read) : TwoFactor::set_up($user, 'KRSXG5CTMVRXEZLU', []);
+            $this->assertFalse(TwoFactor::confirm($read, 1), $change);
+            $this->assertNull(TwoFactor::confirmed_for_user($user), $change);
+        }
+    }
+
+    public function test_a_confirmed_enrolment_without_a_secret_still_counts(): void
+    {
+        $user = $this->factory->user->create(['role' => 'escalated_agent']);
+        $this->enrol($user);
+        \Escalated\Escalated::db()->update(TwoFactor::table(), ['secret' => ''], ['user_id' => $user]);
+        $this->assertNotNull(TwoFactor::for_user($user));
+    }
+
     public function test_disabling_takes_a_recovery_code_and_keeps_it_when_the_removal_fails(): void
     {
         $this->on();

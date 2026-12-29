@@ -95,7 +95,7 @@ class TwoFactor
         $table = static::table();
 
         return static::row(
-            $wpdb->prepare("SELECT * FROM {$table} WHERE user_id = %d AND secret <> ''", (int) $user_id)
+            $wpdb->prepare("SELECT * FROM {$table} WHERE user_id = %d AND (secret <> '' OR confirmed_at IS NOT NULL)", (int) $user_id)
         );
     }
 
@@ -393,12 +393,12 @@ class TwoFactor
     }
 
     /**
-     * What using a code or confirming a setup changes, without a column that
-     * could not be added yet (has_all_columns()).
+     * What using a code, confirming a setup or replacing it changes, without
+     * a column that could not be added yet (has_all_columns()).
      */
     private static function as_read(object $record): array
     {
-        return array_intersect_key((array) $record, array_flip(['id', 'confirmed_at', 'last_used_step', 'recovery_codes']));
+        return array_intersect_key((array) $record, array_flip(['id', 'secret', 'confirmed_at', 'last_used_step', 'recovery_codes']));
     }
 
     /**
@@ -433,6 +433,7 @@ class TwoFactor
     public static function count_attempt(object $record, int $limit, int $window): bool
     {
         if (! property_exists($record, 'last_used_step')) {
+            Activator::recheck_tables();
             throw new TwoFactorUnavailable('The two-factor table is incomplete.');
         }
         $wpdb = \Escalated\Escalated::db();
