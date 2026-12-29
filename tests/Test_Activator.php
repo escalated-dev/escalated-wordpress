@@ -459,6 +459,60 @@ class Test_Activator extends WP_UnitTestCase
     }
 
     /**
+     * An earlier update recorded both versions while the retry was waiting.
+     */
+    public function test_a_waiting_retry_runs_although_both_versions_are_current(): void
+    {
+        $this->on_own_tables(function (wpdb $connection): void {
+            $retry = 'escalated_two_factor_table_retry_at';
+            $connection->query('ALTER TABLE '.TwoFactor::table().' DROP COLUMN attempts');
+            update_option($retry, time());
+
+            Activator::maybe_upgrade();
+            $this->assertTrue(TwoFactor::has_all_columns());
+            $this->assertFalse(get_option($retry));
+            $this->assertSame(Activator::SCHEMA_VERSION, get_option('escalated_schema_version'));
+        });
+    }
+
+    /**
+     * Tables that are only created by a retry get their rows, and roles that
+     * an admin changed stay as they are.
+     */
+    public function test_tables_created_by_a_retry_are_filled(): void
+    {
+        $this->on_own_tables(function (wpdb $connection): void {
+            $rows = static fn (): array => [
+                $connection->get_col('SELECT option_key FROM '.Escalated::table('settings')." WHERE option_key <> 'two_factor_table_retry_at' ORDER BY option_key"),
+                $connection->get_col('SELECT slug FROM '.Escalated::table('permissions').' ORDER BY slug'),
+                $connection->get_results('SELECT r.slug AS role, p.slug AS permission FROM '.Escalated::table('role_permissions').' rp JOIN '
+                    .Escalated::table('roles').' r ON r.id = rp.role_id JOIN '.Escalated::table('permissions').' p ON p.id = rp.permission_id ORDER BY 1, 2', ARRAY_N),
+            ];
+            $filled = $rows();
+            $this->assertNotEmpty($filled[2]);
+            get_role('escalated_agent')->remove_cap('escalated_ticket_view');
+
+            foreach (['settings', 'permissions', 'roles', 'role_permissions'] as $table) {
+                $name = Escalated::table($table);
+                $connection->query("DROP TABLE {$name}");
+                $broken = static fn ($query) => preg_match("/^CREATE (TEMPORARY )?TABLE {$name} /", $query) ? 'NOT A QUERY' : $query;
+                add_filter('query', $broken);
+                update_option('escalated_version', '1.0.0');
+                Activator::maybe_upgrade();
+                remove_filter('query', $broken);
+                $this->assertFalse(get_option('escalated_schema_version'), $table);
+
+                update_option('escalated_two_factor_table_retry_at', time());
+                $connection->delete(Escalated::table('settings'), ['option_key' => 'two_factor_table_retry_at']);
+                Activator::maybe_upgrade();
+                $this->assertSame(Activator::SCHEMA_VERSION, get_option('escalated_schema_version'), $table);
+                $this->assertSame($filled, $rows(), $table);
+            }
+            $this->assertFalse(get_role('escalated_agent')->has_cap('escalated_ticket_view'));
+        });
+    }
+
+    /**
      * A lost two-factor table is noticed when it is used, and created by the
      * next request.
      */

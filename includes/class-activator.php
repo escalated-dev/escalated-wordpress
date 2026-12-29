@@ -57,16 +57,18 @@ class Activator
      * once.
      *
      * Tables that could not be completed are tried again on their own, at
-     * most once a minute; the rest of the upgrade is not repeated.
+     * most once a minute, and then filled; the rest of the upgrade is not
+     * repeated.
      */
     public static function maybe_upgrade(): void
     {
-        if (get_option('escalated_version') === ESCALATED_VERSION && get_option('escalated_schema_version') === self::SCHEMA_VERSION) {
-            return;
-        }
+        // First: the schema version can be current while a retry is waiting.
         if (get_option('escalated_version') === ESCALATED_VERSION && isset(wp_load_alloptions()[self::TABLES_RETRY])) {
             self::retry_tables();
 
+            return;
+        }
+        if (get_option('escalated_version') === ESCALATED_VERSION && get_option('escalated_schema_version') === self::SCHEMA_VERSION) {
             return;
         }
 
@@ -164,6 +166,13 @@ class Activator
         // failed goes on: this time limits it too.
         update_option(self::TABLES_RETRY, time() + MINUTE_IN_SECONDS, true);
         self::create_schema();
+        if (! Escalated::$schema_incomplete) {
+            // The upgrade could not fill a table that was missing. The roles
+            // admins edit are WordPress roles, which this leaves alone.
+            self::seed_permissions();
+            self::insert_default_settings();
+            Services\WebhookDispatcher::migrate_legacy_setting();
+        }
         self::record_versions();
     }
 

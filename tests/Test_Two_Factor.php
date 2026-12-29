@@ -840,6 +840,12 @@ class Test_Two_Factor extends WP_UnitTestCase
         });
         $this->assertSame('failed', TwoFactorGate::disable($user_id, []));
         $this->assertSame((int) $new, (int) TwoFactor::for_user($user_id)?->id);
+        // So does one saved over it, in the same row.
+        $this->before_the_change(fn () => $this->assertTrue(TwoFactor::set_up($user_id, 'SECRETSECRETSECR', ['NEW'])));
+        $this->assertSame('failed', TwoFactorGate::disable($user_id, []));
+        $record = TwoFactor::pending_for_user($user_id);
+        $this->assertSame((int) $new, (int) $record?->id);
+        $this->assertSame('SECRETSECRETSECR', TwoFactor::secret_of($record));
         // Or it is removed.
         $this->before_the_change(static fn () => TwoFactor::delete($new));
         $this->assertNull(TwoFactorGate::disable($user_id, []));
@@ -933,6 +939,16 @@ class Test_Two_Factor extends WP_UnitTestCase
         $this->assertNull(TwoFactor::for_user($user_id));
     }
 
+    /** A code the verifier rejects now, and still in the next time step. */
+    private function wrong_code(string $secret): string
+    {
+        $slice = (int) floor(time() / 30);
+        $accepted = array_map(fn (int $step): string => $this->service()->generate_totp($secret, $step), range($slice - 1, $slice + 2));
+        for ($i = 0; in_array(sprintf('%06d', $i), $accepted, true); $i++);
+
+        return sprintf('%06d', $i);
+    }
+
     public function test_confirm_rejects_wrong_code(): void
     {
         [, $token] = $this->authed_user();
@@ -942,23 +958,7 @@ class Test_Two_Factor extends WP_UnitTestCase
         );
         $secret = $setup->get_data()['secret'];
 
-        // Find a code the verifier will reject for the current window.
-        $service = $this->service();
-        $slice = (int) floor(time() / 30);
-        $accepted = [
-            $service->generate_totp($secret, $slice - 1),
-            $service->generate_totp($secret, $slice),
-            $service->generate_totp($secret, $slice + 1),
-        ];
-        $wrong = '000000';
-        for ($i = 0; $i < 20; $i++) {
-            $candidate = str_pad((string) $i, 6, '0', STR_PAD_LEFT);
-            if (! in_array($candidate, $accepted, true)) {
-                $wrong = $candidate;
-                break;
-            }
-        }
-
+        $wrong = $this->wrong_code($secret);
         $confirm = $this->server->dispatch(
             $this->request('POST', '/escalated/v1/admin/two-factor/confirm', $token, ['code' => $wrong])
         );
@@ -1036,7 +1036,7 @@ class Test_Two_Factor extends WP_UnitTestCase
             for ($i = 0; $i < TwoFactorGate::ATTEMPTS_PER_MINUTE; $i++) {
                 $before($user_id);
                 $this->assertTrue(Admin_Two_Factor::apply('setup', $user_id, [])['ok'], $name);
-                $wrong = $code($user_id) === '000000' ? '000001' : '000000';
+                $wrong = $this->wrong_code(TwoFactor::secret_of(TwoFactor::pending_for_user($user_id)));
                 $this->assertSame($i % 2 === 0
                     ? '422 Invalid verification code.'
                     : 'code', $i % 2 === 0 ? $rest($token, $wrong) : Admin_Two_Factor::apply('confirm', $user_id, ['code' => $wrong])['error'], $name);

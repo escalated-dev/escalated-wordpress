@@ -4,7 +4,11 @@ if (! defined('WP_UNINSTALL_PLUGIN')) {
     exit;
 }
 
-global $wpdb;
+// The plugin is not loaded here. Its tables can be in a database of their own.
+if (! class_exists(\Escalated\Escalated::class)) {
+    require_once __DIR__.'/includes/class-escalated.php';
+}
+$db = \Escalated\Escalated::db();
 
 $tables = [
     'escalated_ai_requests',
@@ -35,7 +39,7 @@ $tables = [
 ];
 
 foreach ($tables as $table) {
-    $wpdb->query("DROP TABLE IF EXISTS {$wpdb->prefix}{$table}");
+    $db->query("DROP TABLE IF EXISTS {$db->prefix}{$table}");
 }
 
 remove_role('escalated_admin');
