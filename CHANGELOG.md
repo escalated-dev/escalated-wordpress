@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Security
 
+- The chat widget keeps only known-safe HTML elements and attributes in replies and knowledge base articles. The bundle is built from `@escalated-dev/escalated` 0.12.16.
 - Turning two-factor off needs an authenticator or recovery code, on the Two-Factor screen and in `DELETE admin/two-factor`. So does replacing the recovery codes with `POST admin/two-factor/recovery-codes`. Both, and `POST admin/two-factor/verify`, share the challenge's limit of five attempts a minute.
 - A recovery code can be used only once, also by two sign-ins at the same moment.
 - When the database cannot say whether a staff user has two-factor, only a session that has passed the challenge goes on. Such an error is reported as one, not as a wrong code or too many attempts, and a setup that was not saved is no longer reported as enabled.
