@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Security
 
+- The chat widget keeps only known-safe HTML elements and attributes in replies and knowledge base articles. The bundle is built from `@escalated-dev/escalated` 0.12.16.
 - Turning two-factor off needs an authenticator or recovery code, on the Two-Factor screen and in `DELETE admin/two-factor`. So does replacing the recovery codes with `POST admin/two-factor/recovery-codes`. Both, and `POST admin/two-factor/verify`, share the challenge's limit of five attempts a minute.
 - Confirming a two-factor setup counts towards the same limit of five attempts a minute. Setting up again does not reset it.
 - `POST admin/two-factor/confirm` and `POST admin/two-factor/verify` take the `code` from the request body only, because URLs end up in access logs.
