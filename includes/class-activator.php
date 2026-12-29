@@ -6,8 +6,8 @@ class Activator
 {
     public const SCHEMA_VERSION = 'two-factor-attempts-1';
 
-    /** Option: when to try the two-factor table again, only while it is incomplete. */
-    private const TWO_FACTOR_RETRY = 'escalated_two_factor_table_retry_at';
+    /** Option: when to try the tables again, only while one of them is incomplete. */
+    private const TABLES_RETRY = 'escalated_two_factor_table_retry_at';
 
     /**
      * Run on plugin activation.
@@ -17,8 +17,7 @@ class Activator
      */
     public static function activate(): void
     {
-        self::create_tables();
-        self::create_newsletter_tables();
+        self::create_schema();
         self::seed_permissions();
         self::create_roles();
         self::add_admin_caps();
@@ -47,7 +46,7 @@ class Activator
      *
      * Instead, only the steps that are safely idempotent and additive run on
      * upgrade:
-     *   - create_tables()        — dbDelta is purpose-built for this
+     *   - create_schema()        - dbDelta is purpose-built for this
      *   - seed_permissions()     — upserts permission rows + role pivots
      *   - add_admin_caps()       — only adds caps; doesn't remove
      *   - insert_default_settings() — `if not exists` guarded
@@ -57,19 +56,21 @@ class Activator
      * call `activate()` from the activation hook, which runs `create_roles()`
      * once.
      *
-     * A two-factor table that could not be completed is tried again on its
-     * own, at most once a minute; the rest of the upgrade is not repeated.
+     * Tables that could not be completed are tried again on their own, at
+     * most once a minute; the rest of the upgrade is not repeated.
      */
     public static function maybe_upgrade(): void
     {
         if (get_option('escalated_version') === ESCALATED_VERSION && get_option('escalated_schema_version') === self::SCHEMA_VERSION) {
-            self::retry_two_factor_table();
+            return;
+        }
+        if (get_option('escalated_version') === ESCALATED_VERSION && isset(wp_load_alloptions()[self::TABLES_RETRY])) {
+            self::retry_tables();
 
             return;
         }
 
-        self::create_tables();
-        self::create_newsletter_tables();
+        self::create_schema();
         self::seed_permissions();
         self::add_admin_caps();
         self::insert_default_settings();
@@ -81,22 +82,28 @@ class Activator
     }
 
     /**
-     * Record the installed versions, unless the two-factor table is
-     * incomplete and its retry could not be stored: only another upgrade
-     * would complete it then.
+     * Record the installed versions. The schema version waits until every
+     * table and column is there; the plugin version then says that the rest
+     * of the upgrade is done, unless the retry could not be stored: only
+     * another upgrade would complete the tables then.
      */
     private static function record_versions(): void
     {
         // Read what is stored: update_option() is also false for no change.
         wp_cache_delete('alloptions', 'options');
-        if (! isset(wp_load_alloptions()[self::TWO_FACTOR_RETRY]) && ! Models\TwoFactor::has_all_columns()) {
-            delete_option('escalated_schema_version');
+        if (! Escalated::$schema_incomplete) {
+            update_option('escalated_version', ESCALATED_VERSION);
+            update_option('escalated_schema_version', self::SCHEMA_VERSION);
+            delete_option(self::TABLES_RETRY);
 
             return;
         }
 
-        update_option('escalated_version', ESCALATED_VERSION);
-        update_option('escalated_schema_version', self::SCHEMA_VERSION);
+        update_option(self::TABLES_RETRY, time() + MINUTE_IN_SECONDS, true);
+        delete_option('escalated_schema_version');
+        if (isset(wp_load_alloptions()[self::TABLES_RETRY])) {
+            update_option('escalated_version', ESCALATED_VERSION);
+        }
     }
 
     /**
@@ -110,57 +117,26 @@ class Activator
     }
 
     /**
-     * Per-user TOTP secret + single-use recovery codes. One row per user.
-     * `secret` is encrypted at rest; `recovery_codes` is a JSON array of
-     * SHA-256 hashes. Mirrors the Laravel reference `two_factor` schema
-     * (secret / recovery_codes / confirmed_at). `last_used_step` is the time
-     * step of the last code; `attempts` counts the codes tried until
-     * `attempts_reset_at` (Unix seconds).
-     *
-     * The challenge needs those three columns, so when they could not be
-     * added TWO_FACTOR_RETRY is set and maybe_upgrade() tries this table
-     * again.
+     * Have the next request try the tables again: one of them turned out to
+     * be missing or incomplete although the schema version is current.
      */
-    private static function create_two_factor_table(): void
+    public static function recheck_tables(): void
     {
-        require_once ABSPATH.'wp-admin/includes/upgrade.php';
-
-        // Set first, so that it is tried again also when this request ends early.
-        update_option(self::TWO_FACTOR_RETRY, time() + MINUTE_IN_SECONDS, true);
-
-        // Not $wpdb or $charset_collate: the file above makes those the globals.
-        $table = Models\TwoFactor::table();
-        $collate = Escalated::db()->get_charset_collate();
-        $sql = "CREATE TABLE {$table} (
-            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-            user_id BIGINT UNSIGNED NOT NULL,
-            secret TEXT NOT NULL,
-            recovery_codes TEXT NULL,
-            confirmed_at DATETIME NULL,
-            last_used_step BIGINT NULL,
-            attempts INT UNSIGNED NOT NULL DEFAULT 0,
-            attempts_reset_at BIGINT UNSIGNED NOT NULL DEFAULT 0,
-            created_at DATETIME,
-            updated_at DATETIME,
-            PRIMARY KEY  (id),
-            UNIQUE KEY user_id (user_id)
-        ) $collate;";
-        Escalated::schema_delta($sql);
-
-        if (Models\TwoFactor::has_all_columns()) {
-            delete_option(self::TWO_FACTOR_RETRY);
+        if (! isset(wp_load_alloptions()[self::TABLES_RETRY])) {
+            update_option(self::TABLES_RETRY, time(), true);
+            delete_option('escalated_schema_version');
         }
     }
 
     /**
-     * Try the two-factor table again when that is due. Requests can read the
-     * same due time, so the one that moves the time in the settings table on
-     * tries it. That time stays: a request that read the option before it was
+     * Try the tables again when that is due. Requests can read the same due
+     * time, so the one that moves the time in the settings table on tries
+     * them. That time stays: a request that read the option before it was
      * removed finds it there.
      */
-    private static function retry_two_factor_table(): void
+    private static function retry_tables(): void
     {
-        if (! self::two_factor_retry_is_due()) {
+        if ((int) wp_load_alloptions()[self::TABLES_RETRY] > time()) {
             return;
         }
 
@@ -179,20 +155,24 @@ class Activator
         ));
         // The options can be out of date when another request tried it.
         wp_cache_delete('alloptions', 'options');
-        if ($claimed) {
-            self::create_two_factor_table();
-        } elseif ($claimed === false) {
-            // Not in every request until the table can be written to again.
-            update_option(self::TWO_FACTOR_RETRY, time() + MINUTE_IN_SECONDS, true);
+        if ($claimed === 0) {
+            return;
         }
+
+        // Set first, so that it is tried again also when this request ends
+        // early. The settings table can be the missing one, so a claim that
+        // failed goes on: this time limits it too.
+        update_option(self::TABLES_RETRY, time() + MINUTE_IN_SECONDS, true);
+        self::create_schema();
+        self::record_versions();
     }
 
-    private static function two_factor_retry_is_due(): bool
+    /** Create or complete all tables; Escalated::$schema_incomplete tells whether that worked. */
+    private static function create_schema(): void
     {
-        // Not get_option(), which queries for an option that does not exist.
-        $retry_at = wp_load_alloptions()[self::TWO_FACTOR_RETRY] ?? null;
-
-        return $retry_at !== null && (int) $retry_at <= time();
+        Escalated::$schema_incomplete = false;
+        self::create_tables();
+        self::create_newsletter_tables();
     }
 
     /**
@@ -314,9 +294,11 @@ class Activator
             metadata TEXT NULL,
             created_at DATETIME NOT NULL,
             updated_at DATETIME NOT NULL,
+            marketing_opt_out_at DATETIME NULL,
             PRIMARY KEY  (id),
             UNIQUE KEY email (email),
-            KEY user_id (user_id)
+            KEY user_id (user_id),
+            KEY marketing_opt_out_at (marketing_opt_out_at)
         ) $charset_collate;";
         Escalated::schema_delta($sql);
 
@@ -876,7 +858,27 @@ class Activator
         Escalated::schema_delta($sql);
 
         // 34. escalated_two_factors
-        self::create_two_factor_table();
+        // Per-user TOTP secret + single-use recovery codes. One row per user.
+        // `secret` is encrypted at rest; `recovery_codes` is a JSON array of
+        // SHA-256 hashes. Mirrors the Laravel reference `two_factor` schema
+        // (secret / recovery_codes / confirmed_at). `last_used_step` is the
+        // time step of the last code; `attempts` counts the codes tried until
+        // `attempts_reset_at` (Unix seconds).
+        $sql = "CREATE TABLE {$prefix}two_factors (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            user_id BIGINT UNSIGNED NOT NULL,
+            secret TEXT NOT NULL,
+            recovery_codes TEXT NULL,
+            confirmed_at DATETIME NULL,
+            last_used_step BIGINT NULL,
+            attempts INT UNSIGNED NOT NULL DEFAULT 0,
+            attempts_reset_at BIGINT UNSIGNED NOT NULL DEFAULT 0,
+            created_at DATETIME,
+            updated_at DATETIME,
+            PRIMARY KEY  (id),
+            UNIQUE KEY user_id (user_id)
+        ) $charset_collate;";
+        Escalated::schema_delta($sql);
 
         // escalated_sso_message_ids — single-use SSO message IDs: AuthnRequest
         // IDs this site issued, and SAML assertion IDs and JWT jtis it
@@ -1491,26 +1493,6 @@ class Activator
             KEY status_claimed (status, claimed_at)
         ) $charset_collate;";
         Escalated::schema_delta($sql);
-
-        // Add marketing_opt_out_at column to contacts if it doesn't exist.
-        $contacts_table = $prefix.'contacts';
-        $col = $wpdb->get_var($wpdb->prepare(
-            "SHOW COLUMNS FROM `{$contacts_table}` LIKE %s",
-            'marketing_opt_out_at'
-        ));
-        if (! $col) {
-            $wpdb->query("ALTER TABLE `{$contacts_table}` ADD COLUMN marketing_opt_out_at DATETIME NULL");
-            $wpdb->query("ALTER TABLE `{$contacts_table}` ADD INDEX marketing_opt_out_at (marketing_opt_out_at)");
-        }
-
-        $deliveries_table = $prefix.'newsletter_deliveries';
-        $next_col = $wpdb->get_var($wpdb->prepare(
-            "SHOW COLUMNS FROM `{$deliveries_table}` LIKE %s",
-            'next_attempt_at'
-        ));
-        if (! $next_col) {
-            $wpdb->query("ALTER TABLE `{$deliveries_table}` ADD COLUMN next_attempt_at DATETIME NULL");
-        }
     }
 
     /**

@@ -417,7 +417,7 @@ class Test_Two_Factor_Enforcement extends WP_UnitTestCase
                 update_option('escalated_schema_version', 'earlier');
                 $upgrade();
                 $this->assertSame(ESCALATED_VERSION, get_option('escalated_version'));
-                $this->assertSame(Activator::SCHEMA_VERSION, get_option('escalated_schema_version'));
+                $this->assertFalse(get_option('escalated_schema_version'));
                 $this->assertEqualsWithDelta(time() + MINUTE_IN_SECONDS, (int) get_option($retry), 5);
 
                 $tried = 0;
@@ -446,7 +446,7 @@ class Test_Two_Factor_Enforcement extends WP_UnitTestCase
                 $this->assertSame(count($codes), TwoFactor::remaining_recovery_codes(TwoFactor::confirmed_for_user($agent)));
 
                 // An unfinished setup can be cancelled.
-                TwoFactor::create(['user_id' => $cancelling, 'secret' => $new_secret, 'recovery_codes' => []]);
+                $this->assertTrue(TwoFactor::set_up($cancelling, $new_secret, []));
                 $this->assertTrue(Admin_Two_Factor::apply('disable', $cancelling, [])['ok'], $failing);
                 $this->assertNull(TwoFactor::for_user($cancelling));
             }
@@ -468,7 +468,7 @@ class Test_Two_Factor_Enforcement extends WP_UnitTestCase
                 $this->assertFalse(get_option('escalated_schema_version'));
             }
             Activator::maybe_upgrade();
-            $this->assertSame(Activator::SCHEMA_VERSION, get_option('escalated_schema_version'));
+            $this->assertFalse(get_option('escalated_schema_version'));
             $this->assertNotFalse(get_option($retry));
 
             // A retry leaves the rest of the upgrade alone.
@@ -501,14 +501,16 @@ class Test_Two_Factor_Enforcement extends WP_UnitTestCase
             $this->assertSame(0, $tried);
             $this->assertFalse(get_option($retry));
 
-            // The settings cannot be written to: again after a minute.
+            // The settings cannot be written to: tried without the claim, and
+            // again after a minute.
             $broken = static fn ($query) => str_contains($query, Setting::table()) ? 'NOT A QUERY' : $query;
             update_option($retry, time());
             Setting::set($claim, (string) time());
             add_filter('query', $broken);
             Activator::maybe_upgrade();
+            Activator::maybe_upgrade();
             remove_filter('query', $broken);
-            $this->assertSame(0, $tried);
+            $this->assertSame(1, $tried);
             $this->assertEqualsWithDelta(time() + MINUTE_IN_SECONDS, (int) get_option($retry), 5);
 
             // Then the change is possible.
@@ -516,6 +518,7 @@ class Test_Two_Factor_Enforcement extends WP_UnitTestCase
             update_option($retry, time());
             Activator::maybe_upgrade();
             $this->assertFalse(get_option($retry));
+            $this->assertSame(Activator::SCHEMA_VERSION, get_option('escalated_schema_version'));
             $this->assertFalse($admin_role->has_cap('escalated_webhook_manage'));
             $this->login($agent);
             $this->assertStringNotContainsString('error=', Admin_Two_Factor::verify($agent, ['code' => $this->code($secret)]));
@@ -609,6 +612,16 @@ class Test_Two_Factor_Enforcement extends WP_UnitTestCase
         $this->assertSame('forbidden', Admin_Two_Factor::apply('require', $agent, ['two_factor_required' => '0'])['error']);
         $this->assertTrue(TwoFactorGate::required());
 
+        // A setting that was not saved is not reported as saved.
+        global $wpdb;
+        $broken = static fn ($query) => str_starts_with($query, 'INSERT') && str_contains($query, 'two_factor_required') ? 'NOT A QUERY' : $query;
+        add_filter('query', $broken);
+        $suppressed = $wpdb->suppress_errors(true);
+        $this->assertSame(['ok' => false, 'error' => 'failed'], Admin_Two_Factor::apply('require', $admin, ['two_factor_required' => '0']));
+        $wpdb->suppress_errors($suppressed);
+        remove_filter('query', $broken);
+        $this->assertTrue(TwoFactorGate::required());
+
         $enrol = admin_url('admin.php?page='.TwoFactorGate::ENROL_PAGE);
         $this->login($agent);
         $this->assertSame($enrol, $this->visit('escalated'));
@@ -639,8 +652,34 @@ class Test_Two_Factor_Enforcement extends WP_UnitTestCase
         $request->set_header('Authorization', 'Bearer '.$token);
         $this->assertSame(200, $this->server->dispatch($request)->get_status());
 
-        TwoFactorCommand::reset_user($agent);
+        $this->assertTrue(TwoFactorCommand::reset_user($agent));
         $this->assertNull(TwoFactor::for_user($agent));
+    }
+
+    public function test_the_reset_command_reports_a_failed_deletion(): void
+    {
+        global $wpdb;
+        require_once __DIR__.'/fixtures/wp-cli.php';
+        $agent = $this->factory->user->create(['role' => 'escalated_agent', 'user_login' => 'locked_out']);
+        $this->enrol($agent);
+        $audited = static fn (): int => \Escalated\Models\AuditLog::count(['action' => 'two_factor.reset']);
+
+        $broken = static fn ($query) => str_starts_with($query, 'DELETE FROM `'.TwoFactor::table()) ? 'NOT A QUERY' : $query;
+        add_filter('query', $broken);
+        $suppressed = $wpdb->suppress_errors(true);
+        WP_CLI::$output = [];
+        (new TwoFactorCommand)->reset(['locked_out']);
+        $wpdb->suppress_errors($suppressed);
+        remove_filter('query', $broken);
+        $this->assertSame([['error', 'Two-factor could not be reset for locked_out.']], WP_CLI::$output);
+        $this->assertNotNull(TwoFactor::confirmed_for_user($agent));
+        $this->assertSame(0, $audited());
+
+        WP_CLI::$output = [];
+        (new TwoFactorCommand)->reset(['locked_out']);
+        $this->assertSame([['success', 'Two-factor reset for locked_out.']], WP_CLI::$output);
+        $this->assertNull(TwoFactor::for_user($agent));
+        $this->assertSame(1, $audited());
     }
 
     public function test_switch_reads_the_environment(): void

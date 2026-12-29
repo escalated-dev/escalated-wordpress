@@ -7,6 +7,8 @@ All notable changes to this project will be documented in this file.
 ### Security
 
 - Turning two-factor off needs an authenticator or recovery code, on the Two-Factor screen and in `DELETE admin/two-factor`. So does replacing the recovery codes with `POST admin/two-factor/recovery-codes`. Both, and `POST admin/two-factor/verify`, share the challenge's limit of five attempts a minute.
+- Confirming a two-factor setup counts towards the same limit of five attempts a minute. Setting up again does not reset it.
+- `POST admin/two-factor/confirm` and `POST admin/two-factor/verify` take the `code` from the request body only, because URLs end up in access logs.
 - A recovery code can be used only once, also by two sign-ins at the same moment.
 - When the database cannot say whether a staff user has two-factor, only a session that has passed the challenge goes on. Such an error is reported as one, not as a wrong code or too many attempts, and a setup that was not saved is no longer reported as enabled.
 - Update the bundled phpseclib to 3.0.60 and Guzzle to 8.8.1 (with guzzlehttp/psr7 3.7.0). phpseclib 3.0.59, pulled in for SAML through onelogin/php-saml and xmlseclibs, trusted certificates fetched through AIA caIssuers without CA or validity checks and had several denial-of-service bugs. Guzzle 8.7.0 could use a request's `Proxy` header as the HTTP proxy. Both ship in the plugin ZIP's `vendor/`.
@@ -16,11 +18,16 @@ All notable changes to this project will be documented in this file.
 - Staff API `POST /tickets/{reference}/macro` now answers `Macro "<name>" applied.` as staff API contract v1 says (was `Applied <name>.`).
 - Staff API `POST /tickets/{reference}/macro` answers 422 for a missing or non-integer `macro_id`, as the contract says (was 400 from REST argument validation).
 - End chats that wait 10 minutes without an agent (the `chat_abandon_timeout` setting), as the other backends do. The ticket stays open, the admin and the ticket's agents get the new-ticket email that was held back during the chat, and later replies are emailed. Before, an unanswered chat waited for the 30-minute idle cleanup, which resolved it without telling anyone.
+- `wp escalated two-factor-reset` reports an error when the enrolment could not be deleted (was "Two-factor reset").
+- Requiring two-factor for all staff no longer says "Saved." when the setting could not be saved.
+- A table or column that could not be created during an update is tried again about once a minute until it is there (was recorded as done). A missing `two_factors` table is created again once two-factor is used.
+- Uninstall removes the `two_factors` table.
 - Compare chat idle times in the site's timezone. On sites behind UTC, the idle cleanup ended new chats within a minute. On sites ahead of UTC, it ended idle chats hours late.
 
 ### Upgrading
 
 - API clients that call `DELETE admin/two-factor` or `POST admin/two-factor/recovery-codes` must send a `code` or `recovery_code` in the request body when two-factor is confirmed.
+- API clients that send the `code` for `POST admin/two-factor/confirm` or `POST admin/two-factor/verify` in the URL must send it in the request body.
 - The plugin adds two columns to its `two_factors` table automatically. Its database user needs the `ALTER` right for that. Until the columns exist, the two-factor challenge refuses every code, no new setup can be confirmed, and the plugin tries again about once a minute.
 
 ## [1.6.17] - 2026-12-19

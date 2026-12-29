@@ -34,14 +34,23 @@ class TwoFactorCommand
 
             return;
         }
-        self::reset_user((int) $user->ID);
+        if (! self::reset_user((int) $user->ID)) {
+            WP_CLI::error(sprintf('Two-factor could not be reset for %s.', $user->user_login));
+
+            return;
+        }
         WP_CLI::success(sprintf('Two-factor reset for %s.', $user->user_login));
     }
 
-    public static function reset_user(int $user_id): void
+    /** False when the enrolment could not be deleted. */
+    public static function reset_user(int $user_id): bool
     {
-        TwoFactor::delete_for_user($user_id);
+        if (! TwoFactor::delete_for_user($user_id)) {
+            return false;
+        }
         AuditLog::record('two_factor.reset', 'User', $user_id);
+
+        return true;
     }
 
     private static function find_user(string $key): ?\WP_User

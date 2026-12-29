@@ -272,7 +272,7 @@ final class TwoFactorGate
             if ($record === null) {
                 return true;
             }
-            if (! TwoFactor::delete_as_read($record)) {
+            if (! (TwoFactor::is_confirmed($record) ? TwoFactor::delete_as_read($record) : TwoFactor::empty_as_read($record))) {
                 return false;
             }
             AuditLog::record('two_factor.disabled', 'User', $user_id, null, null, $user_id);

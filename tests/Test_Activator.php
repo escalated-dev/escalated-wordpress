@@ -8,6 +8,9 @@
  */
 
 use Escalated\Activator;
+use Escalated\Escalated;
+use Escalated\Models\TwoFactor;
+use Escalated\Support\TwoFactorUnavailable;
 
 class Test_Activator extends WP_UnitTestCase
 {
@@ -381,5 +384,99 @@ class Test_Activator extends WP_UnitTestCase
 
         $this->assertEquals('ESC', \Escalated\Models\Setting::get('ticket_reference_prefix'));
         $this->assertEquals(ESCALATED_VERSION, get_option('escalated_version'));
+    }
+
+    /**
+     * Run a callback with Escalated's tables on their own connection, so that
+     * changing them does not commit this test's transaction.
+     */
+    private function on_own_tables(callable $run): void
+    {
+        $connection = new wpdb(DB_USER, DB_PASSWORD, DB_NAME, DB_HOST);
+        $connection->set_prefix('schema_'.bin2hex(random_bytes(4)).'_');
+        $connection->suppress_errors(true);
+        $property = new ReflectionProperty(Escalated::class, 'db');
+        $property->setAccessible(true);
+        $original = Escalated::db();
+        $property->setValue(null, $connection);
+        try {
+            Activator::activate();
+            $run($connection);
+        } finally {
+            $property->setValue(null, $original);
+            $connection->close();
+        }
+    }
+
+    /**
+     * The schema version is only recorded when every table and column exists.
+     *
+     * @dataProvider schema_changes
+     */
+    public function test_a_failed_schema_change_is_not_recorded_and_is_tried_again(string $table, string $undo, string $change): void
+    {
+        $this->on_own_tables(function (wpdb $connection) use ($table, $undo, $change): void {
+            $retry = 'escalated_two_factor_table_retry_at';
+            $this->assertSame(Activator::SCHEMA_VERSION, get_option('escalated_schema_version'));
+            $name = Escalated::table($table);
+            $connection->query(sprintf($undo, $name));
+            update_option('escalated_version', '1.0.0');
+            update_option('escalated_schema_version', 'earlier');
+
+            $tried = 0;
+            $broken = static function ($query) use ($name, $change, &$tried) {
+                if (! preg_match('/^'.sprintf($change, $name).'/', $query)) {
+                    return $query;
+                }
+                $tried++;
+
+                return 'NOT A QUERY';
+            };
+            add_filter('query', $broken);
+            Activator::maybe_upgrade();
+            Activator::maybe_upgrade();
+            $this->assertSame(1, $tried, 'once a minute');
+            $this->assertFalse(get_option('escalated_schema_version'));
+            $this->assertEqualsWithDelta(time() + MINUTE_IN_SECONDS, (int) get_option($retry), 5);
+
+            remove_filter('query', $broken);
+            update_option($retry, time());
+            Activator::maybe_upgrade();
+            $this->assertSame(Activator::SCHEMA_VERSION, get_option('escalated_schema_version'));
+            $this->assertFalse(get_option($retry));
+        });
+    }
+
+    public static function schema_changes(): array
+    {
+        return [
+            'column' => ['macros', 'ALTER TABLE %s DROP COLUMN description', 'ALTER TABLE %s ADD COLUMN `?description'],
+            'opt-out column' => ['contacts', 'ALTER TABLE %s DROP COLUMN marketing_opt_out_at', 'ALTER TABLE `?%s`? ADD COLUMN `?marketing_opt_out_at'],
+            'table' => ['macros', 'DROP TABLE %s', 'CREATE (TEMPORARY )?TABLE %s '],
+            // The next try is claimed in this table.
+            'settings table' => ['settings', 'DROP TABLE %s', 'CREATE (TEMPORARY )?TABLE %s '],
+        ];
+    }
+
+    /**
+     * A lost two-factor table is noticed when it is used, and created by the
+     * next request.
+     */
+    public function test_a_missing_two_factor_table_is_created_although_the_version_is_current(): void
+    {
+        $this->on_own_tables(function (wpdb $connection): void {
+            $connection->query('DROP TABLE '.TwoFactor::table());
+            Activator::maybe_upgrade();
+            $this->assertFalse(TwoFactor::has_all_columns(), 'no check without a reason');
+
+            try {
+                TwoFactor::for_user(1);
+                $this->fail('read from a missing table');
+            } catch (TwoFactorUnavailable) {
+                Activator::maybe_upgrade();
+            }
+            $this->assertNull(TwoFactor::for_user(1));
+            $this->assertSame(Activator::SCHEMA_VERSION, get_option('escalated_schema_version'));
+        });
     }
 }

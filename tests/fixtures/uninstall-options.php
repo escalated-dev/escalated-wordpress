@@ -30,9 +30,14 @@ $wpdb = new class
 {
     public $prefix = 'example_';
 
-    public function query($sql) {}
+    public $queries = [];
+
+    public function query($sql)
+    {
+        $this->queries[] = $sql;
+    }
 };
 
 require dirname(__DIR__, 2).'/uninstall.php';
 
-echo json_encode(array_keys($options));
+echo json_encode(['options' => array_keys($options), 'queries' => $wpdb->queries]);
