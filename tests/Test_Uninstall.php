@@ -28,7 +28,8 @@ class Test_Uninstall extends TestCase
         $tables = array_filter($tables, fn ($table) => preg_match('/^\s*(ticket|tag|department|side_conversation)_id\s/m', $table[2]) === 1);
         self::assertGreaterThan(10, count($tables));
 
-        return array_values(array_map(fn ($table) => 'escalated_'.$table[1], $tables));
+        // TicketSnoozeService creates the last one.
+        return [...array_map(fn ($table) => 'escalated_'.$table[1], array_values($tables)), 'escalated_ticket_meta'];
     }
 
     public static function connections(): array

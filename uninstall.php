@@ -31,6 +31,7 @@ $tables = [
     'escalated_side_conversations',
     'escalated_chat_sessions',
     'escalated_chat_routing_rules',
+    'escalated_ticket_meta',
     'escalated_ticket_links',
     'escalated_ticket_subjects',
     'escalated_skill_routing_tags',
@@ -94,5 +95,6 @@ delete_option('escalated_scheduler_heartbeat');
 delete_option('escalated_version');
 delete_option('escalated_schema_version');
 delete_option('escalated_two_factor_table_retry_at');
+delete_option('escalated_filled_columns');
 delete_option('escalated_email_inbound_secret');
 delete_option('escalated_imap_offset');

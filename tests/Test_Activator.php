@@ -549,6 +549,41 @@ class Test_Activator extends WP_UnitTestCase
         });
     }
 
+    public function test_a_table_is_filled_after_a_request_that_ended_before_filling_it(): void
+    {
+        $this->on_own_tables(function (wpdb $connection): void {
+            $settings = Escalated::table('settings');
+            $count = "SELECT COUNT(*) FROM {$settings} WHERE option_key <> 'two_factor_table_retry_at'";
+            $filled = $connection->get_var($count);
+            $connection->query("DROP TABLE {$settings}");
+            $created = false;
+            $ends = static function ($query) use ($settings, &$created) {
+                if ($created && preg_match("/^\s*INSERT .*{$settings}/s", $query)) {
+                    throw new DomainException('The request ended.');
+                }
+                $created = $created || preg_match("/^CREATE (TEMPORARY )?TABLE {$settings} /", $query);
+
+                return $query;
+            };
+            add_filter('query', $ends);
+            update_option('escalated_two_factor_table_retry_at', time());
+            try {
+                Activator::maybe_upgrade();
+                $this->fail('The request did not end.');
+            } catch (DomainException) {
+            } finally {
+                remove_filter('query', $ends);
+            }
+            $this->assertSame('0', $connection->get_var($count));
+
+            update_option('escalated_two_factor_table_retry_at', time());
+            Activator::maybe_upgrade();
+            $this->assertSame($filled, $connection->get_var($count));
+            $this->assertSame(Activator::SCHEMA_VERSION, get_option('escalated_schema_version'));
+            $this->assertFalse(get_option('escalated_filled_columns'));
+        });
+    }
+
     /**
      * A lost two-factor table is noticed when it is used, and created by the
      * next request.

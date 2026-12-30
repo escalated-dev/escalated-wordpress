@@ -9,6 +9,8 @@ class Activator
     /** Option: when to try the tables again, only while one of them is incomplete. */
     private const TABLES_RETRY = 'escalated_two_factor_table_retry_at';
 
+    private const FILLED_COLUMNS = 'escalated_filled_columns';
+
     /**
      * Run on plugin activation.
      *
@@ -97,6 +99,7 @@ class Activator
             update_option('escalated_version', ESCALATED_VERSION);
             update_option('escalated_schema_version', self::SCHEMA_VERSION);
             delete_option(self::TABLES_RETRY);
+            delete_option(self::FILLED_COLUMNS);
 
             return;
         }
@@ -171,19 +174,22 @@ class Activator
         // Set first, so that it is tried again also when this request ends
         // early.
         update_option(self::TABLES_RETRY, $next, true);
-        $columns = static fn (): array => array_map(
+        $columns = static fn (): string => md5((string) wp_json_encode(array_map(
             static fn ($table) => $db->get_col('SHOW COLUMNS FROM '.Escalated::table($table)),
             ['settings', 'permissions', 'roles', 'role_permissions', 'webhooks']
-        );
-        $before = $columns();
+        )));
+        // Stored, because a request can end between creating and filling a
+        // table. An earlier one stays.
+        add_option(self::FILLED_COLUMNS, $columns(), '', false);
         self::create_schema();
-        if ($columns() !== $before) {
+        if ($columns() !== get_option(self::FILLED_COLUMNS)) {
             // The upgrade could not fill a table that was missing or lacked
             // a column. The roles admins edit are WordPress roles, which
             // this leaves alone.
             self::seed_permissions();
             self::insert_default_settings();
             Services\WebhookDispatcher::migrate_legacy_setting();
+            update_option(self::FILLED_COLUMNS, $columns(), false);
         }
         self::record_versions();
     }
