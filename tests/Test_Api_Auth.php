@@ -350,6 +350,19 @@ class Test_Api_Auth extends WP_UnitTestCase
         $this->assertNull(ApiToken::find_by_token($token));
     }
 
+    public function test_a_later_success_cancels_the_retry(): void
+    {
+        $id = $this->user('cancel');
+        $other = $this->user('other');
+        wp_schedule_single_event(time() + MINUTE_IN_SECONDS, SignInTokens::RETRY_HOOK, [$id]);
+        wp_schedule_single_event(time() + MINUTE_IN_SECONDS, SignInTokens::RETRY_HOOK, [$other]);
+
+        reset_password(get_userdata($id), 'another456');
+
+        $this->assertFalse(wp_next_scheduled(SignInTokens::RETRY_HOOK, [$id]));
+        $this->assertNotFalse(wp_next_scheduled(SignInTokens::RETRY_HOOK, [$other]));
+    }
+
     public function test_app_sign_ins_end_when_the_changed_user_cannot_be_read(): void
     {
         $id = $this->user('unread');

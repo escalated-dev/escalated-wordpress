@@ -181,15 +181,16 @@ class ChatSession
 
     /**
      * Put a session back to waiting only while this agent still has it, as it
-     * may have been ended or transferred since.
+     * may have been ended or transferred since. Also when the user can no
+     * longer see its ticket, which may be why the claim failed.
      */
     public static function release(int $id, int $agent_id): void
     {
-        \Escalated\Escalated::db()->update(
+        \Escalated\Services\TicketAccess::without_restriction(static fn () => \Escalated\Escalated::db()->update(
             static::table(),
             ['status' => 'waiting', 'agent_id' => null, 'accepted_at' => null, 'updated_at' => current_time('mysql')],
             ['id' => $id, 'status' => 'active', 'agent_id' => $agent_id]
-        );
+        ));
     }
 
     /**

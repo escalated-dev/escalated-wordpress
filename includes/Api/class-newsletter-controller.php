@@ -270,11 +270,11 @@ class Newsletter_Controller extends Base_Controller
         if (! $newsletter) {
             return $this->error('escalated_newsletter_not_found', __('Newsletter not found.', 'escalated'), 404);
         }
-        if ($newsletter->status !== 'draft') {
+        // The status is part of the delete: sending may start in the meantime.
+        if ($newsletter->status !== 'draft'
+            || ! \Escalated\Escalated::db()->delete(Newsletter::table(), ['id' => $id, 'status' => 'draft'])) {
             return $this->error('escalated_unprocessable', __('Only drafts can be deleted.', 'escalated'), 422);
         }
-        $wpdb = \Escalated\Escalated::db();
-        $wpdb->delete(Newsletter::table(), ['id' => $id]);
 
         return $this->redirect_response(rest_url('escalated/v1/admin/newsletters'));
     }

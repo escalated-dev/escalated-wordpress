@@ -201,6 +201,32 @@ class Test_Newsletter_Admin_Api extends WP_UnitTestCase
         $this->assertSame(['sending', 2], [$status($scheduled), $count($scheduled)]);
     }
 
+    public function test_a_draft_that_starts_sending_meanwhile_is_not_deleted(): void
+    {
+        wp_set_current_user($this->admin_id);
+        $id = $this->newsletter('draft');
+        $table = \Escalated\Models\Newsletter\Newsletter::table();
+        $started = false;
+        $start = static function ($sql) use (&$started, $id, $table) {
+            if (! $started && preg_match('/^\s*DELETE/i', $sql) && str_contains($sql, '`'.$table.'`')) {
+                $started = true;
+                \Escalated\Models\Newsletter\Newsletter::update($id, ['status' => 'sending']);
+            }
+
+            return $sql;
+        };
+        add_filter('query', $start);
+        try {
+            $response = $this->server->dispatch(new WP_REST_Request('DELETE', '/escalated/v1/admin/newsletters/'.$id));
+        } finally {
+            remove_filter('query', $start);
+        }
+
+        $this->assertTrue($started);
+        $this->assertSame(422, $response->get_status());
+        $this->assertSame('sending', \Escalated\Models\Newsletter\Newsletter::find($id)?->status);
+    }
+
     public function test_a_draft_that_cannot_be_saved_is_a_server_error(): void
     {
         wp_set_current_user($this->admin_id);

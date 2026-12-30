@@ -63,6 +63,9 @@ final class SignInTokens
     {
         $user_id = (int) $user_id;
         if (ApiToken::delete_sign_in_tokens($user_id)) {
+            // A retry from an earlier failure would end newer sign-ins.
+            wp_clear_scheduled_hook(self::RETRY_HOOK, [$user_id]);
+
             return;
         }
         error_log(sprintf('Escalated: could not end the app sign-ins of user %d after a password change. Trying again in a minute.', $user_id));
