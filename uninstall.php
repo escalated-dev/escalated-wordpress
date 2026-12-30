@@ -4,7 +4,11 @@ if (! defined('WP_UNINSTALL_PLUGIN')) {
     exit;
 }
 
-global $wpdb;
+// The plugin is not loaded here. Its tables can be in a database of their own.
+if (! class_exists(\Escalated\Escalated::class)) {
+    require_once __DIR__.'/includes/class-escalated.php';
+}
+$db = \Escalated\Escalated::db();
 
 $tables = [
     'escalated_ai_requests',
@@ -14,8 +18,26 @@ $tables = [
     'escalated_webhook_deliveries',
     'escalated_webhooks',
     'escalated_api_tokens',
+    'escalated_two_factors',
     'escalated_extension_codes',
     'escalated_settings',
+    // Rows that belong to the tickets, tags and departments below, or name
+    // them: their ids start again after a reinstall.
+    'escalated_deferred_workflow_jobs',
+    'escalated_workflow_logs',
+    'escalated_workflows',
+    'escalated_automations',
+    'escalated_side_conversation_replies',
+    'escalated_side_conversations',
+    'escalated_chat_sessions',
+    'escalated_chat_routing_rules',
+    'escalated_ticket_meta',
+    'escalated_audit_logs',
+    'escalated_saved_views',
+    'escalated_ticket_links',
+    'escalated_ticket_subjects',
+    'escalated_skill_routing_tags',
+    'escalated_skill_routing_departments',
     'escalated_satisfaction_ratings',
     'escalated_ticket_followers',
     'escalated_inbound_emails',
@@ -33,8 +55,16 @@ $tables = [
     'escalated_departments',
 ];
 
+// Contacts and newsletters stay, and so do the newsletter settings, such as the
+// list of addresses that bounced or complained. Also when they cannot be read.
+$kept = $db->get_var("SELECT option_key FROM {$db->prefix}escalated_settings WHERE option_key LIKE 'newsletter.%' LIMIT 1");
+if ($kept !== null || $db->last_error !== '') {
+    $tables = array_diff($tables, ['escalated_settings']);
+    $db->query("DELETE FROM {$db->prefix}escalated_settings WHERE option_key NOT LIKE 'newsletter.%'");
+}
+
 foreach ($tables as $table) {
-    $wpdb->query("DROP TABLE IF EXISTS {$wpdb->prefix}{$table}");
+    $db->query("DROP TABLE IF EXISTS {$db->prefix}{$table}");
 }
 
 remove_role('escalated_admin');
@@ -75,5 +105,6 @@ delete_option('escalated_scheduler_heartbeat');
 delete_option('escalated_version');
 delete_option('escalated_schema_version');
 delete_option('escalated_two_factor_table_retry_at');
+delete_option('escalated_incomplete_tables');
 delete_option('escalated_email_inbound_secret');
 delete_option('escalated_imap_offset');

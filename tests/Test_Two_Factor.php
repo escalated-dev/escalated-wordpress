@@ -840,6 +840,12 @@ class Test_Two_Factor extends WP_UnitTestCase
         });
         $this->assertSame('failed', TwoFactorGate::disable($user_id, []));
         $this->assertSame((int) $new, (int) TwoFactor::for_user($user_id)?->id);
+        // So does one saved over it, in the same row.
+        $this->before_the_change(fn () => $this->assertTrue(TwoFactor::set_up($user_id, 'SECRETSECRETSECR', ['NEW'])));
+        $this->assertSame('failed', TwoFactorGate::disable($user_id, []));
+        $record = TwoFactor::pending_for_user($user_id);
+        $this->assertSame((int) $new, (int) $record?->id);
+        $this->assertSame('SECRETSECRETSECR', TwoFactor::secret_of($record));
         // Or it is removed.
         $this->before_the_change(static fn () => TwoFactor::delete($new));
         $this->assertNull(TwoFactorGate::disable($user_id, []));
@@ -902,8 +908,9 @@ class Test_Two_Factor extends WP_UnitTestCase
                 }, '/SET `confirmed_at`/');
                 $run();
 
+                // Both confirmations and the wrong code are counted.
                 $record = TwoFactor::confirmed_for_user($user_id);
-                $this->assertSame(1, (int) $record->attempts);
+                $this->assertSame(3, (int) $record->attempts);
                 $this->assertSame($other, (int) $record->last_used_step);
                 $this->assertSame(2 * $i + $j + 1, AuditLog::count(['action' => 'two_factor.enabled']));
             }
@@ -932,6 +939,16 @@ class Test_Two_Factor extends WP_UnitTestCase
         $this->assertNull(TwoFactor::for_user($user_id));
     }
 
+    /** A code the verifier rejects now, and still in the next time step. */
+    private function wrong_code(string $secret): string
+    {
+        $slice = (int) floor(time() / 30);
+        $accepted = array_map(fn (int $step): string => $this->service()->generate_totp($secret, $step), range($slice - 1, $slice + 2));
+        for ($i = 0; in_array(sprintf('%06d', $i), $accepted, true); $i++);
+
+        return sprintf('%06d', $i);
+    }
+
     public function test_confirm_rejects_wrong_code(): void
     {
         [, $token] = $this->authed_user();
@@ -941,23 +958,7 @@ class Test_Two_Factor extends WP_UnitTestCase
         );
         $secret = $setup->get_data()['secret'];
 
-        // Find a code the verifier will reject for the current window.
-        $service = $this->service();
-        $slice = (int) floor(time() / 30);
-        $accepted = [
-            $service->generate_totp($secret, $slice - 1),
-            $service->generate_totp($secret, $slice),
-            $service->generate_totp($secret, $slice + 1),
-        ];
-        $wrong = '000000';
-        for ($i = 0; $i < 20; $i++) {
-            $candidate = str_pad((string) $i, 6, '0', STR_PAD_LEFT);
-            if (! in_array($candidate, $accepted, true)) {
-                $wrong = $candidate;
-                break;
-            }
-        }
-
+        $wrong = $this->wrong_code($secret);
         $confirm = $this->server->dispatch(
             $this->request('POST', '/escalated/v1/admin/two-factor/confirm', $token, ['code' => $wrong])
         );
@@ -980,6 +981,109 @@ class Test_Two_Factor extends WP_UnitTestCase
         );
 
         $this->assertSame(422, $verify->get_status());
+    }
+
+    public function test_confirm_does_not_take_the_code_from_the_url(): void
+    {
+        [$user_id, $token] = $this->authed_user();
+        $setup = $this->server->dispatch($this->request('POST', '/escalated/v1/admin/two-factor/setup', $token));
+        $code = $this->service()->generate_totp($setup->get_data()['secret'], (int) floor(time() / 30));
+        $request = $this->request('POST', '/escalated/v1/admin/two-factor/confirm', $token);
+        $request->set_query_params(['code' => $code]);
+
+        $this->assertSame(422, $this->server->dispatch($request)->get_status());
+        $this->assertNotNull(TwoFactor::pending_for_user($user_id));
+    }
+
+    public function test_verify_does_not_take_the_code_from_the_url(): void
+    {
+        [$user_id, $token] = $this->enrolled_user();
+        $verify = function (string $query, ?string $body) use ($token): int {
+            $request = $this->request('POST', '/escalated/v1/admin/two-factor/verify', $token, $body === null ? [] : ['code' => $body]);
+            $request->set_query_params(['code' => $query]);
+
+            return $this->server->dispatch($request)->get_status();
+        };
+
+        $this->assertSame(422, $verify('AAAA1111-BBBB2222', null));
+        $this->assertSame(422, $verify('AAAA1111-BBBB2222', 'EEEE5555-FFFF6666'));
+        $this->assertSame(2, TwoFactor::remaining_recovery_codes(TwoFactor::confirmed_for_user($user_id)));
+        $this->assertSame(200, $verify('abcdef', 'AAAA1111-BBBB2222'));
+
+        // A form body works as before.
+        $form = $this->request('POST', '/escalated/v1/admin/two-factor/verify', $token);
+        $form->set_body_params(['code' => 'CCCC3333-DDDD4444']);
+        $this->assertSame(200, $this->server->dispatch($form)->get_status());
+    }
+
+    public function test_confirming_a_setup_has_the_same_limit_and_setting_up_again_keeps_the_count(): void
+    {
+        $limit = 'Too many attempts. Wait a minute and try again.';
+        $rest = function (string $token, string $code): string {
+            $response = $this->server->dispatch($this->request('POST', '/escalated/v1/admin/two-factor/confirm', $token, ['code' => $code]));
+
+            return $response->get_status().' '.($response->get_data()['message'] ?? '');
+        };
+        $code = function (int $user_id): string {
+            return $this->service()->generate_totp(TwoFactor::secret_of(TwoFactor::pending_for_user($user_id)), (int) floor(time() / 30));
+        };
+        $again = [
+            'set up again' => static fn (int $user_id) => null,
+            'cancelled first' => fn (int $user_id) => $this->assertTrue(Admin_Two_Factor::apply('disable', $user_id, [])['ok']),
+        ];
+        foreach ($again as $name => $before) {
+            [$user_id, $token] = $this->authed_user();
+            for ($i = 0; $i < TwoFactorGate::ATTEMPTS_PER_MINUTE; $i++) {
+                $before($user_id);
+                $this->assertTrue(Admin_Two_Factor::apply('setup', $user_id, [])['ok'], $name);
+                $wrong = $this->wrong_code(TwoFactor::secret_of(TwoFactor::pending_for_user($user_id)));
+                $this->assertSame($i % 2 === 0
+                    ? '422 Invalid verification code.'
+                    : 'code', $i % 2 === 0 ? $rest($token, $wrong) : Admin_Two_Factor::apply('confirm', $user_id, ['code' => $wrong])['error'], $name);
+            }
+            $before($user_id);
+            $this->assertSame(201, $this->server->dispatch($this->request('POST', '/escalated/v1/admin/two-factor/setup', $token))->get_status());
+            $this->assertSame('429 '.$limit, $rest($token, $code($user_id)), $name);
+            $this->assertSame('throttled', Admin_Two_Factor::apply('confirm', $user_id, ['code' => $code($user_id)])['error'], $name);
+            $this->assertNotNull(TwoFactor::pending_for_user($user_id));
+
+            // A minute later it works, and that attempt counts too.
+            global $wpdb;
+            $wpdb->update(TwoFactor::table(), ['attempts_reset_at' => time()], ['user_id' => $user_id]);
+            $this->assertSame('200 Two-factor authentication enabled.', $rest($token, $code($user_id)), $name);
+            $this->assertSame(1, (int) TwoFactor::for_user($user_id)->attempts);
+        }
+    }
+
+    public function test_a_setup_does_not_replace_an_enrolment_confirmed_meanwhile(): void
+    {
+        [$user_id] = $this->enrolled_user();
+        $before = TwoFactor::for_user($user_id);
+
+        $this->assertFalse(TwoFactor::set_up($user_id, 'SECRETSECRETSECR', ['NEW']));
+        $this->assertEquals($before, TwoFactor::for_user($user_id));
+    }
+
+    public function test_every_screen_says_to_wait_when_the_limit_is_reached(): void
+    {
+        $wait = 'Too many attempts. Wait a minute and try again.';
+        [$user_id, $token] = $this->enrolled_user();
+        for ($i = 0; $i < TwoFactorGate::ATTEMPTS_PER_MINUTE; $i++) {
+            TwoFactorGate::allow_attempt(TwoFactor::for_user($user_id));
+        }
+        foreach ([['POST', '/verify'], ['POST', '/recovery-codes'], ['DELETE', '']] as [$method, $path]) {
+            $response = $this->server->dispatch($this->request($method, '/escalated/v1/admin/two-factor'.$path, $token, ['code' => '123456']));
+            $this->assertSame([429, $wait], [$response->get_status(), $response->get_data()['message']]);
+        }
+
+        wp_set_current_user($user_id);
+        $_GET = ['error' => 'throttled'];
+        foreach (['render', 'render_challenge'] as $screen) {
+            ob_start();
+            (new Admin_Two_Factor)->$screen();
+            $this->assertStringContainsString($wait, (string) ob_get_clean(), $screen);
+        }
+        $_GET = [];
     }
 
     public function test_regenerate_recovery_codes_replaces_old_set(): void

@@ -2,6 +2,7 @@
 
 namespace Escalated\Models;
 
+use Escalated\Activator;
 use Escalated\Escalated;
 use Escalated\Support\TwoFactorUnavailable;
 
@@ -56,6 +57,9 @@ class TwoFactor
     private static function written($result): int
     {
         if ($result === false) {
+            if (! static::has_all_columns()) {
+                Activator::recheck_tables();
+            }
             throw new TwoFactorUnavailable('The two-factor enrolment could not be read or saved.');
         }
 
@@ -79,7 +83,8 @@ class TwoFactor
     }
 
     /**
-     * Get the (single) two-factor record for a user, if any.
+     * Get the (single) two-factor record for a user, if any. A cancelled
+     * setup (empty_as_read()) is not one.
      *
      * @param  int  $user_id
      * @return object|null
@@ -90,7 +95,7 @@ class TwoFactor
         $table = static::table();
 
         return static::row(
-            $wpdb->prepare("SELECT * FROM {$table} WHERE user_id = %d", (int) $user_id)
+            $wpdb->prepare("SELECT * FROM {$table} WHERE user_id = %d AND (secret <> '' OR confirmed_at IS NOT NULL)", (int) $user_id)
         );
     }
 
@@ -107,7 +112,7 @@ class TwoFactor
 
         return static::row(
             $wpdb->prepare(
-                "SELECT * FROM {$table} WHERE user_id = %d AND confirmed_at IS NULL",
+                "SELECT * FROM {$table} WHERE user_id = %d AND confirmed_at IS NULL AND secret <> ''",
                 (int) $user_id
             )
         );
@@ -163,6 +168,40 @@ class TwoFactor
     }
 
     /**
+     * Save a setup that waits for its first code, in place of an unfinished
+     * one: its row stays, so setting up again does not reset the attempts.
+     *
+     * @param  string[]  $codes  The plain recovery codes.
+     * @return bool False when it was not saved, or the user has a confirmed one.
+     */
+    public static function set_up(int $user_id, string $secret, array $codes): bool
+    {
+        $wpdb = \Escalated\Escalated::db();
+        $table = static::table();
+        $now = current_time('mysql');
+        $encrypted = static::encrypt($secret);
+        if ($encrypted === '') {
+            return false;
+        }
+
+        $saved = $wpdb->query($wpdb->prepare(
+            "INSERT INTO `{$table}` (user_id, secret, recovery_codes, created_at, updated_at) VALUES (%d, %s, %s, %s, %s)
+             ON DUPLICATE KEY UPDATE secret = IF(confirmed_at IS NULL, VALUES(secret), secret),
+                 recovery_codes = IF(confirmed_at IS NULL, VALUES(recovery_codes), recovery_codes),
+                 updated_at = IF(confirmed_at IS NULL, VALUES(updated_at), updated_at)",
+            $user_id,
+            $encrypted,
+            static::encode_recovery_codes($codes),
+            $now,
+            $now
+        ));
+
+        // Read back: the count of changed rows depends on the connection's
+        // flags, and the row of a confirmed enrolment stays as it is.
+        return $saved !== false && static::pending_for_user($user_id)?->secret === $encrypted;
+    }
+
+    /**
      * Update a record. Encrypts/hashes secret + recovery_codes when present.
      *
      * @param  int  $id
@@ -189,9 +228,7 @@ class TwoFactor
     /**
      * Mark a pending record confirmed (2FA fully enabled) and record the time
      * step of the code that confirmed it, only if the record is still as it
-     * was read: false when it is gone or already confirmed. Also sets the
-     * columns count_attempt() needs, so that this fails while they are
-     * missing: the user could not pass the challenge.
+     * was read: false when it is gone or already confirmed.
      *
      * @throws TwoFactorUnavailable when it could not be saved.
      */
@@ -202,8 +239,6 @@ class TwoFactor
         return self::written(\Escalated\Escalated::db()->update(static::table(), [
             'confirmed_at' => $now,
             'last_used_step' => $step,
-            'attempts' => 0,
-            'attempts_reset_at' => 0,
             'updated_at' => $now,
         ], ['confirmed_at' => null] + static::as_read($record))) === 1;
     }
@@ -234,25 +269,6 @@ class TwoFactor
         $table = static::table();
 
         return $wpdb->delete($table, ['user_id' => (int) $user_id]) !== false;
-    }
-
-    /**
-     * Delete only the pending (unconfirmed) record for a user.
-     *
-     * @param  int  $user_id
-     * @return bool
-     */
-    public static function delete_pending_for_user($user_id)
-    {
-        $wpdb = \Escalated\Escalated::db();
-        $table = static::table();
-
-        return $wpdb->query(
-            $wpdb->prepare(
-                "DELETE FROM {$table} WHERE user_id = %d AND confirmed_at IS NULL",
-                (int) $user_id
-            )
-        ) !== false;
     }
 
     /**
@@ -357,6 +373,19 @@ class TwoFactor
     }
 
     /**
+     * Cancel an unfinished setup only if it is still as it was read. Its row
+     * stays without a secret, so that a new setup does not reset the attempts.
+     */
+    public static function empty_as_read(object $record): bool
+    {
+        return self::written(\Escalated\Escalated::db()->update(static::table(), [
+            'secret' => '',
+            'recovery_codes' => static::encode_recovery_codes([]),
+            'updated_at' => current_time('mysql'),
+        ], static::as_read($record))) === 1;
+    }
+
+    /**
      * Replace the recovery codes only if the record is still as it was read,
      * and record the time step of the code that allowed it, if any.
      *
@@ -372,12 +401,12 @@ class TwoFactor
     }
 
     /**
-     * What using a code or confirming a setup changes, without a column that
-     * could not be added yet (has_all_columns()).
+     * What using a code, confirming a setup or replacing it changes, without
+     * a column that could not be added yet (has_all_columns()).
      */
     private static function as_read(object $record): array
     {
-        return array_intersect_key((array) $record, array_flip(['id', 'confirmed_at', 'last_used_step', 'recovery_codes']));
+        return array_intersect_key((array) $record, array_flip(['id', 'secret', 'confirmed_at', 'last_used_step', 'recovery_codes']));
     }
 
     /**
@@ -412,6 +441,7 @@ class TwoFactor
     public static function count_attempt(object $record, int $limit, int $window): bool
     {
         if (! property_exists($record, 'last_used_step')) {
+            Activator::recheck_tables();
             throw new TwoFactorUnavailable('The two-factor table is incomplete.');
         }
         $wpdb = \Escalated\Escalated::db();

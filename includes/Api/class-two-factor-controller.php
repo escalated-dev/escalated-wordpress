@@ -182,20 +182,12 @@ class Two_Factor_Controller extends Base_Controller
             );
         }
 
-        // Clear any half-finished enrollment.
-        TwoFactor::delete_pending_for_user($user_id);
-
         $service = new TwoFactorService;
         $secret = $service->generate_secret();
         $recovery_codes = $service->generate_recovery_codes();
 
-        $id = TwoFactor::create([
-            'user_id' => $user_id,
-            'secret' => $secret,
-            'recovery_codes' => $recovery_codes,
-        ]);
-
-        if ($id === false) {
+        // Replaces any half-finished enrollment.
+        if (! TwoFactor::set_up($user_id, $secret, $recovery_codes)) {
             return $this->error('escalated_two_factor_setup_failed', __('Failed to start two-factor setup.', 'escalated'), 500);
         }
 
@@ -218,7 +210,7 @@ class Two_Factor_Controller extends Base_Controller
     public function confirm($request)
     {
         $user_id = $this->resolve_user_id($request);
-        $code = trim((string) $request->get_param('code'));
+        $code = trim((string) ($this->body_params($request)['code'] ?? ''));
 
         if (! preg_match('/^\d{6}$/', $code)) {
             return $this->error('escalated_invalid_code', __('The code must be six digits.', 'escalated'), 422);
@@ -228,6 +220,10 @@ class Two_Factor_Controller extends Base_Controller
 
         if (! $record) {
             return $this->error('escalated_no_pending_setup', __('No pending two-factor setup found.', 'escalated'), 422);
+        }
+
+        if (! TwoFactorGate::allow_attempt($record)) {
+            return $this->code_error('throttled');
         }
 
         $step = (new TwoFactorService)->accepted_step($record, $code);
@@ -259,7 +255,7 @@ class Two_Factor_Controller extends Base_Controller
     public function verify($request)
     {
         $user_id = $this->resolve_user_id($request);
-        $code = trim((string) $request->get_param('code'));
+        $code = trim((string) ($this->body_params($request)['code'] ?? ''));
 
         $record = TwoFactor::confirmed_for_user($user_id);
 

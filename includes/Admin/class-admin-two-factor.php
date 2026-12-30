@@ -135,10 +135,9 @@ class Admin_Two_Factor
                 if (TwoFactor::confirmed_for_user($user_id)) {
                     return ['ok' => false, 'error' => 'already_enabled'];
                 }
-                TwoFactor::delete_pending_for_user($user_id);
                 $secret = $service->generate_secret();
                 $codes = $service->generate_recovery_codes();
-                if (TwoFactor::create(['user_id' => $user_id, 'secret' => $secret, 'recovery_codes' => $codes]) === false) {
+                if (! TwoFactor::set_up($user_id, $secret, $codes)) {
                     return ['ok' => false, 'error' => 'failed'];
                 }
                 $user = get_userdata($user_id);
@@ -157,6 +156,9 @@ class Admin_Two_Factor
                 $record = TwoFactor::pending_for_user($user_id);
                 if (! $record) {
                     return ['ok' => false, 'error' => 'no_pending'];
+                }
+                if (! TwoFactorGate::allow_attempt($record)) {
+                    return ['ok' => false, 'error' => 'throttled'];
                 }
                 $step = $service->accepted_step($record, $code);
                 if ($step === null) {
@@ -184,7 +186,9 @@ class Admin_Two_Factor
                     return ['ok' => false, 'error' => 'forbidden'];
                 }
                 $value = in_array(strtolower((string) ($input['two_factor_required'] ?? '')), ['1', 'true', 'on', 'yes'], true);
-                Setting::set('two_factor_required', $value ? '1' : '0');
+                if (! Setting::set('two_factor_required', $value ? '1' : '0')) {
+                    return ['ok' => false, 'error' => 'failed'];
+                }
 
                 return ['ok' => true, 'message' => 'saved'];
         }

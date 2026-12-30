@@ -126,14 +126,43 @@ class Escalated
         self::$db = null;
     }
 
+    /** The tables, without prefix, that schema_delta() found incomplete since this was last emptied. */
+    public static array $incomplete_tables = [];
+
+    /** The only tables schema_delta() works on, or null for all. */
+    public static ?array $schema_tables = null;
+
+    /** Whether schema_delta() only looks for incomplete tables. */
+    public static bool $schema_check = false;
+
     /** dbDelta uses WordPress's global connection internally. Restore it even on failure. */
     public static function schema_delta(string $sql): array
     {
+        preg_match('/^\s*CREATE TABLE '.preg_quote(self::table(''), '/').'(\w+)/', $sql, $match);
+        $table = $match[1] ?? '';
+        if (self::$schema_tables !== null && ! in_array($table, self::$schema_tables, true)) {
+            return [];
+        }
+
+        // In its own scope: the file sets the global $wpdb and $charset_collate.
+        (static function (): void {
+            require_once ABSPATH.'wp-admin/includes/upgrade.php';
+        })();
+
         global $wpdb;
         $original = $wpdb;
         $wpdb = self::db();
         try {
-            return Services\TicketAccess::without_restriction(static fn () => dbDelta($sql));
+            return Services\TicketAccess::without_restriction(static function () use ($sql, $table): array {
+                $added = '/^(Created table|Added column) /';
+                $changes = dbDelta($sql, ! self::$schema_check);
+                // It lists what it tried, also when that failed: see what is still to do.
+                if (preg_grep($added, $changes) && (self::$schema_check || preg_grep($added, dbDelta($sql, false)))) {
+                    self::$incomplete_tables[] = $table;
+                }
+
+                return $changes;
+            });
         } finally {
             $wpdb = $original;
         }

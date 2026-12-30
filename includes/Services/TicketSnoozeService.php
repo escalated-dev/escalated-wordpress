@@ -255,8 +255,6 @@ class TicketSnoozeService
         $table = Escalated::table('ticket_meta');
         $charset_collate = $wpdb->get_charset_collate();
 
-        require_once ABSPATH.'wp-admin/includes/upgrade.php';
-
         $sql = "CREATE TABLE {$table} (
             id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
             ticket_id BIGINT UNSIGNED NOT NULL,
@@ -269,7 +267,7 @@ class TicketSnoozeService
             KEY meta_key (meta_key)
         ) $charset_collate;";
 
-        dbDelta($sql);
+        Escalated::schema_delta($sql);
 
         return $table;
     }

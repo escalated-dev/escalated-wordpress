@@ -143,7 +143,7 @@ Escalated screens).
   (the WordPress-native counterpart of `Auth/TwoFactorChallenge`), and the
   staff REST routes they call with their login cookie answer `403` with
   `two_factor_required`. It takes a TOTP code or a recovery code, allows five
-  attempts a minute per user (shared with disabling and the REST routes that take a code), and returns to the screen that was asked for.
+  attempts a minute per user (shared with confirming a setup, disabling and the REST routes that take a code), and returns to the screen that was asked for.
   The pass is kept in the WordPress login session (`WP_Session_Tokens`), so a
   new login is challenged again and logging out ends it; when the response
   can still set cookies, passing gives the login a new session token.
@@ -161,8 +161,9 @@ Escalated screens).
   token-authenticated `admin/two-factor` REST routes (self-service
   enrolment for API clients) answer 404 while the switch is off.
   `DELETE admin/two-factor` and `POST admin/two-factor/recovery-codes` take a
-  `code` or `recovery_code` in the JSON or form body, not in the URL; an
-  unfinished setup is removed without one.
+  `code` or `recovery_code`, and `POST admin/two-factor/verify` a `code`, in
+  the JSON or form body, not in the URL; an unfinished setup is removed
+  without one.
 
 With the switch off nobody is challenged, the Two-Factor screen, the challenge
 and the `admin/two-factor` REST routes answer 404, and enrolments are kept.

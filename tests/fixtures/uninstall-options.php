@@ -1,12 +1,16 @@
 <?php
 
 // Run the uninstall entry point with an in-memory option store and no database.
+// With the argument "separate", Escalated's tables have their own connection.
+// With "suppressed", addresses have bounced; with "unreadable", the settings
+// cannot be read.
 define('WP_UNINSTALL_PLUGIN', true);
 
 $options = array_fill_keys([
     'escalated_version',
     'escalated_schema_version',
     'escalated_two_factor_table_retry_at',
+    'escalated_incomplete_tables',
     'escalated_scheduler_heartbeat',
     'escalated_email_inbound_secret',
     'escalated_imap_offset',
@@ -26,13 +30,48 @@ function get_role($name)
     return null;
 }
 
-$wpdb = new class
+class wpdb
 {
+    public static array $queries = [];
+
     public $prefix = 'example_';
 
-    public function query($sql) {}
-};
+    public $last_error = '';
+
+    public function __construct(private string $user, private string $password, private string $name, private string $host) {}
+
+    public function set_prefix($prefix)
+    {
+        $this->prefix = $prefix;
+    }
+
+    public function get_var($sql)
+    {
+        if (($GLOBALS['argv'][1] ?? '') === 'unreadable') {
+            $this->last_error = 'Lost connection';
+
+            return null;
+        }
+
+        return ($GLOBALS['argv'][1] ?? '') === 'suppressed' ? 'newsletter.suppressed_emails' : null;
+    }
+
+    public function query($sql)
+    {
+        self::$queries["{$this->user}:{$this->password}@{$this->host}/{$this->name}"][] = $sql;
+    }
+}
+
+foreach (['DB_USER' => 'wp', 'DB_PASSWORD' => 'secret', 'DB_HOST' => 'localhost'] as $name => $value) {
+    define($name, $value);
+}
+if (($argv[1] ?? '') === 'separate') {
+    define('ESCALATED_DB_NAME', 'support');
+    define('ESCALATED_DB_USER', 'support_user');
+    define('ESCALATED_DB_PREFIX', 'desk_');
+}
+$wpdb = new wpdb(DB_USER, DB_PASSWORD, 'wordpress', DB_HOST);
 
 require dirname(__DIR__, 2).'/uninstall.php';
 
-echo json_encode(array_keys($options));
+echo json_encode(['options' => array_keys($options), 'queries' => wpdb::$queries]);

@@ -272,7 +272,7 @@ final class TwoFactorGate
             if ($record === null) {
                 return true;
             }
-            if (! TwoFactor::delete_as_read($record)) {
+            if (! (TwoFactor::is_confirmed($record) ? TwoFactor::delete_as_read($record) : TwoFactor::empty_as_read($record))) {
                 return false;
             }
             AuditLog::record('two_factor.disabled', 'User', $user_id, null, null, $user_id);
@@ -310,14 +310,15 @@ final class TwoFactorGate
     {
         try {
             $record = TwoFactor::for_user($user_id);
-            $id = $record?->id;
+            // Encrypted anew for every setup, which can reuse the row's id.
+            $secret = $record?->secret;
             $counted = false;
             [$field, $value] = self::submitted_code($input);
 
             for ($try = 0; $try < 3; $try++) {
                 if ($try > 0) {
                     $record = TwoFactor::for_user($user_id);
-                    if ($record !== null && $record->id !== $id) {
+                    if ($record !== null && $record->secret !== $secret) {
                         break;
                     }
                 }
