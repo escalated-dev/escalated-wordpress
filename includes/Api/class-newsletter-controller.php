@@ -121,9 +121,14 @@ class Newsletter_Controller extends Base_Controller
             }
         }
 
-        $id = Newsletter::create(array_merge($data, ['created_by' => get_current_user_id()]));
-        if ($data['status'] === 'sending' && $id) {
-            $this->plan($id, $data);
+        $id = 0;
+        $create = static function () use (&$id, $data): bool {
+            $id = Newsletter::create(array_merge($data, ['created_by' => get_current_user_id()]));
+
+            return $id > 0;
+        };
+        if (! $this->save($id, $data, $create)) {
+            return $this->not_saved();
         }
 
         return $this->redirect_response(rest_url('escalated/v1/admin/newsletters/'.$id));
@@ -207,27 +212,50 @@ class Newsletter_Controller extends Base_Controller
                 return $send;
             }
         }
-        $saved = Newsletter::update_from($id, (string) $newsletter->status, $data);
-        if ($saved === null) {
-            return $this->error('escalated_newsletter_not_saved', __('The newsletter could not be saved.', 'escalated'), 500);
-        }
-        if (! $saved) {
-            return $this->not_editable();
-        }
-        if ($data['status'] === 'sending') {
-            $this->plan($id, $data);
+        $saved = null;
+        $update = static function () use (&$saved, $id, $newsletter, $data): bool {
+            $saved = Newsletter::update_from($id, (string) $newsletter->status, $data);
+
+            return $saved === true;
+        };
+        if (! $this->save($id, $data, $update)) {
+            return $saved === false ? $this->not_editable() : $this->not_saved();
         }
 
         return $this->redirect_response(rest_url('escalated/v1/admin/newsletters/'.$id));
     }
 
     /**
-     * Plan the deliveries from the data just saved. Were it read again and
-     * that failed, a newsletter without deliveries would count as sent.
+     * Save a newsletter with $write and, when it goes out now, plan its
+     * deliveries with it. False when either failed.
+     *
+     * @param  int  $id  Set by $write for a new one.
+     * @param  callable(): bool  $write
      */
-    private function plan(int $id, array $data): void
+    private function save(int &$id, array $data, callable $write): bool
     {
-        (new NewsletterPlanner(new \Escalated\Services\Newsletter\ContactSegmentResolver, new \Escalated\Services\Newsletter\BounceSuppressionStore))->plan((object) (['id' => $id] + $data));
+        if ($data['status'] !== 'sending') {
+            return $write();
+        }
+        $saved = false;
+        try {
+            (new NewsletterPlanner(new \Escalated\Services\Newsletter\ContactSegmentResolver, new \Escalated\Services\Newsletter\BounceSuppressionStore))->save_and_plan(static function () use (&$id, &$saved, $data, $write) {
+                $saved = $write();
+
+                return $saved ? (object) (['id' => $id] + $data) : null;
+            });
+        } catch (\Throwable $e) {
+            error_log('Escalated: a newsletter could not be sent: '.$e->getMessage());
+
+            return false;
+        }
+
+        return $saved;
+    }
+
+    private function not_saved(): WP_Error
+    {
+        return $this->error('escalated_newsletter_not_saved', __('The newsletter could not be saved.', 'escalated'), 500);
     }
 
     private function not_editable(): WP_Error

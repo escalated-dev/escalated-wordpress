@@ -14,13 +14,24 @@ use Escalated\Services\Newsletter\NewsletterPlanner;
 use Escalated\Services\Newsletter\NewsletterRenderer;
 use Escalated\Services\Newsletter\NewsletterTracker;
 
+require_once __DIR__.'/Support/NewsletterSavepoints.php';
+
 class Test_Newsletter_Services extends WP_UnitTestCase
 {
+    use Escalated_Test_Newsletter_Savepoints;
+
     public function set_up(): void
     {
         parent::set_up();
         Activator::activate();
         update_option(NewsletterConfig::OPTION_ENABLED, '1');
+        add_filter('query', [self::class, 'as_savepoint']);
+    }
+
+    public function tear_down(): void
+    {
+        remove_filter('query', [self::class, 'as_savepoint']);
+        parent::tear_down();
     }
 
     public function test_bounce_suppression_store(): void
@@ -161,6 +172,9 @@ class Test_Newsletter_Services extends WP_UnitTestCase
 
     public function test_only_newsletters_that_are_sending_are_mailed(): void
     {
+        // The dispatcher commits, so limits and rows of an earlier test may still be there.
+        \Escalated\Models\Setting::set('newsletter.rate_limit_per_minute', '1000');
+        \Escalated\Models\Setting::set('newsletter.batch_size', '100');
         $mailed = [];
         add_filter('pre_wp_mail', static function ($sent, $mail) use (&$mailed) {
             $mailed[] = $mail['to'];
@@ -182,7 +196,8 @@ class Test_Newsletter_Services extends WP_UnitTestCase
 
         (new NewsletterDispatcher(new NewsletterRenderer))->dispatch_batch();
 
-        $this->assertSame(['sending@example.com'], $mailed);
+        $this->assertContains('sending@example.com', $mailed);
+        $this->assertNotContains('paused@example.com', $mailed);
         $this->assertSame('pending', NewsletterDelivery::find_by_token('token-paused')->status);
     }
 

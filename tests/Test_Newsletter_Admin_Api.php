@@ -7,8 +7,12 @@
 use Escalated\Activator;
 use Escalated\Services\Newsletter\NewsletterConfig;
 
+require_once __DIR__.'/Support/NewsletterSavepoints.php';
+
 class Test_Newsletter_Admin_Api extends WP_UnitTestCase
 {
+    use Escalated_Test_Newsletter_Savepoints;
+
     private int $admin_id;
 
     private WP_REST_Server $server;
@@ -22,10 +26,12 @@ class Test_Newsletter_Admin_Api extends WP_UnitTestCase
         global $wp_rest_server;
         $this->server = $wp_rest_server = new WP_REST_Server;
         do_action('rest_api_init');
+        add_filter('query', [self::class, 'as_savepoint']);
     }
 
     public function tear_down(): void
     {
+        remove_filter('query', [self::class, 'as_savepoint']);
         global $wp_rest_server;
         $wp_rest_server = null;
         parent::tear_down();
@@ -153,6 +159,46 @@ class Test_Newsletter_Admin_Api extends WP_UnitTestCase
 
         $this->assertTrue($saved);
         $this->assertSame('1', $wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM '.\Escalated\Models\Newsletter\NewsletterDelivery::table().' WHERE newsletter_id = %d', $draft)));
+    }
+
+    public function test_a_newsletter_that_cannot_be_planned_does_not_stay_sending(): void
+    {
+        wp_set_current_user($this->admin_id);
+        $draft = $this->newsletter('draft');
+        $scheduled = $this->newsletter('scheduled');
+        \Escalated\Models\Newsletter\Newsletter::update($scheduled, ['scheduled_at' => '2020-01-01 00:00:00']);
+        global $wpdb;
+        foreach (['one@example.com', 'two@example.com'] as $email) {
+            $wpdb->insert(\Escalated\Models\Newsletter\NewsletterListMember::table(), [
+                'list_id' => $this->list_id, 'contact_id' => (int) \Escalated\Models\Contact::find_or_create_by_email($email, 'Reader')->id, 'added_at' => current_time('mysql'), 'added_by' => 1,
+            ]);
+        }
+        $deliveries = \Escalated\Models\Newsletter\NewsletterDelivery::table();
+        $count = static fn (int $id) => (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$deliveries} WHERE newsletter_id = %d", $id));
+        $status = static fn (int $id) => \Escalated\Models\Newsletter\Newsletter::find($id)->status;
+        $cron = new ReflectionMethod(\Escalated\Cron\Newsletter_Dispatch::class, 'plan_due');
+        $cron->setAccessible(true);
+
+        // The second delivery of each newsletter fails.
+        $inserts = 0;
+        $fail = static function ($sql) use (&$inserts, $deliveries) {
+            return preg_match('/^\s*INSERT/i', $sql) && str_contains($sql, $deliveries) && ++$inserts % 2 === 0 ? '' : $sql;
+        };
+        add_filter('query', $fail);
+        try {
+            $this->assertSame(500, $this->change($draft, 'Now', 'sending'));
+            $cron->invoke(new \Escalated\Cron\Newsletter_Dispatch);
+        } finally {
+            remove_filter('query', $fail);
+        }
+        $this->assertSame(4, $inserts);
+        $this->assertSame(['draft', 0], [$status($draft), $count($draft)]);
+        $this->assertSame(['scheduled', 0], [$status($scheduled), $count($scheduled)]);
+
+        $this->change($draft, 'Now', 'sending');
+        $cron->invoke(new \Escalated\Cron\Newsletter_Dispatch);
+        $this->assertSame(['sending', 2], [$status($draft), $count($draft)]);
+        $this->assertSame(['sending', 2], [$status($scheduled), $count($scheduled)]);
     }
 
     public function test_a_draft_that_cannot_be_saved_is_a_server_error(): void
