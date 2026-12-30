@@ -2,6 +2,11 @@
 
 namespace Escalated\Services\Newsletter;
 
+use Escalated\Models\Contact;
+use Escalated\Models\Newsletter\Newsletter;
+use Escalated\Models\Newsletter\NewsletterDelivery;
+use Escalated\Models\Newsletter\NewsletterTemplate;
+
 /**
  * Renders a newsletter delivery row to themed HTML. Mirrors the cross-backend
  * pattern: Markdown -> theme wrap -> click rewrite -> pixel injection.
@@ -13,7 +18,27 @@ class NewsletterRenderer
 {
     private const ALLOWED_SCHEMES = ['http', 'https', 'mailto', 'tel'];
 
-    public function render(object $delivery, object $newsletter, object $contact, ?object $template = null): string
+    /** A link: what comes before the address, its quote, the address. */
+    private const LINK = '#(<a\s[^>]*\bhref=)("|\')(.*?)\2#i';
+
+    /**
+     * The HTML for a delivery. Its links are signed for click tracking when it
+     * is a stored delivery; previews, test mails and (with $track_links off)
+     * the "view in browser" page get direct links, so that only links that
+     * were mailed are signed.
+     */
+    public function render(object $delivery, object $newsletter, object $contact, ?object $template = null, bool $track_links = true): string
+    {
+        $themed = $this->render_untracked($delivery, $newsletter, $contact, $template);
+
+        if (! NewsletterConfig::tracking_enabled()) {
+            return $themed;
+        }
+
+        return $this->inject_pixel($this->rewrite_links($themed, $delivery, $track_links && ! empty($delivery->id)), $delivery);
+    }
+
+    private function render_untracked(object $delivery, object $newsletter, object $contact, ?object $template): string
     {
         $body_md = $newsletter->body_markdown ?? ($template->body_markdown ?? '');
         $theme_slug = $newsletter->theme ?? ($template->theme ?? get_option('escalated_newsletter_default_theme', 'default'));
@@ -21,19 +46,53 @@ class NewsletterRenderer
         $body = $this->markdown_to_html($body_md);
         $body = $this->resolve_merge_fields($body, $contact, $delivery);
 
-        $themed = $this->render_theme($theme_slug, [
+        return $this->render_theme($theme_slug, [
             'subject' => $newsletter->subject ?? '',
             'body' => $body,
             'unsubscribe_url' => $this->unsubscribe_url($delivery),
             'view_in_browser_url' => $this->view_in_browser_url($delivery),
             'brand' => $this->brand(),
         ]);
+    }
 
-        if (! NewsletterConfig::tracking_enabled()) {
-            return $themed;
+    /**
+     * Whether a click may be sent on to $target: the link is signed for this
+     * delivery, or (mail sent before links were signed, or before the site's
+     * salts were changed) the newsletter that went out with this token
+     * contains it and its template has not changed since.
+     */
+    public function is_tracked_link(string $token, string $target, string $signature): bool
+    {
+        if (hash_equals($this->click_signature($token, $target), $signature)) {
+            return true;
         }
 
-        return $this->inject_pixel($this->rewrite_links($themed, $delivery), $delivery);
+        $delivery = NewsletterDelivery::find_by_token($token);
+        $newsletter = $delivery ? Newsletter::find((int) $delivery->newsletter_id) : null;
+        $contact = $newsletter ? Contact::find((int) $delivery->contact_id) : null;
+        if (! $contact) {
+            return false;
+        }
+        $template = ! empty($newsletter->template_id) ? NewsletterTemplate::find((int) $newsletter->template_id) : null;
+        if ($newsletter->body_markdown === null && $template
+            && (string) ($template->updated_at ?? '') > (string) ($delivery->sent_at ?? $delivery->created_at)) {
+            return false;
+        }
+
+        preg_match_all(self::LINK, $this->render_untracked($delivery, $newsletter, $contact, $template), $links);
+
+        return in_array($target, array_map([self::class, 'link_target'], $links[3]), true);
+    }
+
+    /** The address in an href attribute, or in the `u` of a link mailed before links were signed. */
+    public static function link_target(string $href): string
+    {
+        return html_entity_decode($href, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    }
+
+    private function click_signature(string $token, string $target): string
+    {
+        return substr(hash_hmac('sha256', "newsletter-click|{$token}|{$target}", wp_salt('auth')), 0, 32);
     }
 
     public function unsubscribe_url(object $delivery): string
@@ -117,12 +176,12 @@ class NewsletterRenderer
         return (string) ob_get_clean();
     }
 
-    private function rewrite_links(string $html, object $delivery): string
+    private function rewrite_links(string $html, object $delivery, bool $signed): string
     {
         $unsub = $this->unsubscribe_url($delivery);
         $view = $this->view_in_browser_url($delivery);
 
-        return preg_replace_callback('#(<a\s[^>]*\bhref=)("|\')(.*?)\2#i', function ($m) use ($delivery, $unsub, $view) {
+        return preg_replace_callback(self::LINK, function ($m) use ($delivery, $unsub, $view, $signed) {
             $prefix = $m[1];
             $quote = $m[2];
             $href = $m[3];
@@ -139,8 +198,13 @@ class NewsletterRenderer
             if (strpos($href, $unsub) === 0 || strpos($href, $view) === 0) {
                 return $m[0];
             }
-            $encoded = rtrim(strtr(base64_encode($href), '+/', '-_'), '=');
-            $tracked = untrailingslashit(home_url()).'/escalated/n/c/'.$delivery->tracking_token.'?u='.$encoded;
+            if (! $signed) {
+                return $m[0];
+            }
+            $target = self::link_target($href);
+            $encoded = rtrim(strtr(base64_encode($target), '+/', '-_'), '=');
+            $tracked = untrailingslashit(home_url()).'/escalated/n/c/'.$delivery->tracking_token.'?u='.$encoded
+                .'&amp;s='.$this->click_signature((string) $delivery->tracking_token, $target);
 
             return "{$prefix}{$quote}{$tracked}{$quote}";
         }, $html);

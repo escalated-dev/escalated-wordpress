@@ -553,6 +553,9 @@ class Ticket_Controller extends Base_Controller
 
         if ($request->has_param('assigned_to')) {
             $data['assigned_to'] = absint($request->get_param('assigned_to'));
+            if ($data['assigned_to'] && ! \Escalated\Services\TicketAccess::is_staff($data['assigned_to'])) {
+                return $this->invalid('assigned_to');
+            }
         }
 
         if ($request->has_param('ticket_type')) {

@@ -214,6 +214,29 @@ abstract class Base_Controller extends WP_REST_Controller
         return $this->check_token_permission($request, 'admin') === null ? $this->token_error() : true;
     }
 
+    /** The JSON or form body, without the query string: a URL ends up in logs. */
+    protected function body_params(WP_REST_Request $request): array
+    {
+        if ($request->is_json_content_type()) {
+            return (array) $request->get_json_params();
+        }
+        // WordPress parses the form body of a DELETE only when it is asked
+        // for the merged parameters.
+        $request->get_params();
+
+        return $request->get_body_params();
+    }
+
+    /** The response for a refused code: code, recovery_code or throttled. */
+    protected function code_error(string $error): WP_Error
+    {
+        return match ($error) {
+            'throttled' => $this->error('escalated_rate_limited', __('Too many attempts. Wait a minute and try again.', 'escalated'), 429),
+            'recovery_code' => $this->error('escalated_invalid_recovery_code', __('That recovery code is not valid.', 'escalated'), 422),
+            default => $this->error('escalated_invalid_code', __('Invalid verification code.', 'escalated'), 422),
+        };
+    }
+
     /**
      * Return standardised error response.
      *

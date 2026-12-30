@@ -22,7 +22,8 @@ use WP_Error;
  *
  * The pass is kept in the user's WordPress login session
  * (WP_Session_Tokens), so a new login is challenged again and signing out
- * ends it. API token requests are not challenged.
+ * ends it. API token requests are not challenged; the password sign-in that
+ * issues staff tokens asks for the code itself (sign_in_refusal()).
  */
 final class TwoFactorGate
 {
@@ -208,6 +209,34 @@ final class TwoFactorGate
         }
 
         return null;
+    }
+
+    /**
+     * Why a password sign-in may not have a staff token yet, or null: enrol
+     * (two-factor is required and not set up), missing (no code was sent),
+     * throttled, or the field with the wrong code (code or recovery_code). A
+     * valid code is used up.
+     *
+     * @throws TwoFactorUnavailable
+     */
+    public static function sign_in_refusal(int $user_id, array $input): ?string
+    {
+        if (! AccessFeatures::two_factor()) {
+            return null;
+        }
+        $record = TwoFactor::confirmed_for_user($user_id);
+        if ($record === null) {
+            return self::required() ? 'enrol' : null;
+        }
+        [$field, $value] = self::submitted_code($input);
+        if ($value === '') {
+            return 'missing';
+        }
+        if (! self::allow_attempt($record)) {
+            return 'throttled';
+        }
+
+        return self::consume_code($record, $field, $value) ? null : $field;
     }
 
     /** The page asked for before the challenge, once, else the ticket list. */

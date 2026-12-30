@@ -278,4 +278,12 @@ class Test_Api_Token_Abilities extends WP_UnitTestCase
         }
         $this->assertStringNotContainsString('value="tickets:read"', $html);
     }
+
+    public function test_a_token_can_only_be_given_to_staff(): void
+    {
+        $response = $this->request('POST', 'admin/api-tokens', $this->token(['admin']), ['name' => 'No', 'user_id' => $this->requester_id]);
+
+        $this->assertSame(422, $response->get_status());
+        $this->assertSame([], ApiToken::for_user($this->requester_id));
+    }
 }

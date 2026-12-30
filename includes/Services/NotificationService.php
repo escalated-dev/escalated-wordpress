@@ -523,7 +523,7 @@ class NotificationService
         // Add assigned agent email.
         if (! empty($ticket->assigned_to)) {
             $agent = get_userdata((int) $ticket->assigned_to);
-            if ($agent && ! empty($agent->user_email)) {
+            if ($agent && ! empty($agent->user_email) && TicketAccess::is_staff((int) $agent->ID)) {
                 $recipients[] = $agent->user_email;
             }
         }
@@ -533,7 +533,7 @@ class NotificationService
             $agent_ids = \Escalated\Models\Department::agents((int) $ticket->department_id);
             foreach ($agent_ids as $agent_id) {
                 $agent = get_userdata((int) $agent_id);
-                if ($agent && ! empty($agent->user_email)) {
+                if ($agent && ! empty($agent->user_email) && TicketAccess::is_staff((int) $agent->ID)) {
                     $recipients[] = $agent->user_email;
                 }
             }
@@ -659,7 +659,7 @@ class NotificationService
         // Notify the assigned agent (if they are not the author).
         if (! empty($ticket->assigned_to) && (int) $ticket->assigned_to !== (int) $reply->author_id) {
             $agent = get_userdata((int) $ticket->assigned_to);
-            if ($agent && ! empty($agent->user_email)) {
+            if ($agent && ! empty($agent->user_email) && TicketAccess::is_staff((int) $agent->ID)) {
                 $recipients[] = $agent->user_email;
             }
         }

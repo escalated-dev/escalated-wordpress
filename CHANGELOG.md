@@ -4,6 +4,32 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security
+
+- Changing the email address with `PATCH auth/profile` needs the current password.
+- Signing in with `POST auth/login` asks staff who use two-factor for an authenticator or recovery code. Staff who must use two-factor but have not set it up are refused until they do.
+- `POST auth/login` is limited to five tries a minute for each account and address, and to 500 an hour for each account.
+- Changing or resetting a password signs that user out of the mobile app. API tokens made in wp-admin, browser extension tokens and MCP tokens stay.
+- Inbound email is matched on the one address in its `From` header. An address inside a display name is not read as the sender. Mail that names several senders opens a ticket without a requester and is never added to an existing ticket.
+- A SAML sign-in finishes only in the browser that started it, and the signed assertion must name the request it answers unless the whole response is signed.
+- API tokens can be given only to staff, and not to someone with permissions the person making the token does not have.
+- A newsletter that is being sent or has been sent can no longer be changed through the API. Changing a scheduled one needs the permission to send newsletters.
+- Links in newsletters are signed. A click is redirected only to a link of that newsletter. Links in newsletters already sent keep working while the newsletter still contains them.
+- Tickets and chats are given only to staff who can see the ticket. People who are no longer staff get no more emails as assignee or department member.
+
+### Fixed
+
+- Two agents can no longer accept the same waiting chat.
+- Preview, test and "view in browser" copies of a newsletter link straight to the address, so opening those links is not counted as a click.
+- Escalation rules, automations and workflows no longer assign a ticket to a deleted user or to someone who is not staff. They skip that action and go on.
+
+### Upgrading
+
+- Apps that change a user's email with `PATCH auth/profile` must send `current_password` in the request body.
+- Apps that sign staff in with `POST auth/login` must send `code` or `recovery_code` for accounts with two-factor, and handle a 429 answer.
+- The sign-in limits use the address the web server reports. Behind a proxy, make sure the server passes on the visitor's address.
+- If your identity provider's SAML assertions do not carry `InResponseTo`, let it sign the whole response as well.
+
 ## [1.6.18] - 2026-12-29
 
 ### Changed

@@ -365,6 +365,9 @@
         "/escalated/v1/mobile/guest/verification": [
             "POST"
         ],
+        "/escalated/v1/sso/complete": [
+            "GET"
+        ],
         "/escalated/v1/sso/jwt/callback": [
             "GET",
             "POST"

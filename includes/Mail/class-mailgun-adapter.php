@@ -45,9 +45,7 @@ class Mailgun_Adapter
      */
     public function parse_request(\WP_REST_Request $request): Inbound_Message
     {
-        $from = $request->get_param('from') ?? '';
-        $from_email = $this->extract_email($from);
-        $from_name = $this->extract_name($from);
+        $sender = Address_Parser::sender((string) ($request->get_param('from') ?? ''));
 
         $recipient = $request->get_param('recipient') ?? '';
         $subject = $request->get_param('subject') ?? '';
@@ -85,8 +83,8 @@ class Mailgun_Adapter
         $attachments = $this->parse_attachments($request);
 
         return new Inbound_Message(
-            fromEmail: $from_email,
-            fromName: $from_name,
+            fromEmail: $sender['email'],
+            fromName: $sender['name'] !== '' ? $sender['name'] : null,
             toEmail: $recipient,
             subject: $subject,
             bodyText: $body_text,
@@ -98,36 +96,6 @@ class Mailgun_Adapter
             attachments: $attachments,
             authentication: $authentication,
         );
-    }
-
-    /**
-     * Extract an email address from a "Name <email>" formatted string.
-     *
-     * @param  string  $from  The from string.
-     * @return string The extracted email address.
-     */
-    private function extract_email(string $from): string
-    {
-        if (preg_match('/<([^>]+)>/', $from, $matches)) {
-            return $matches[1];
-        }
-
-        return trim($from);
-    }
-
-    /**
-     * Extract a display name from a "Name <email>" formatted string.
-     *
-     * @param  string  $from  The from string.
-     * @return string|null The extracted name, or null if not present.
-     */
-    private function extract_name(string $from): ?string
-    {
-        if (preg_match('/^(.+?)\s*</', $from, $matches)) {
-            return trim($matches[1], ' "');
-        }
-
-        return null;
     }
 
     /**

@@ -28,6 +28,8 @@ class Escalated
         Support\AccessEnforcer::register();
         // The two-factor challenge while two-factor is on.
         Support\TwoFactorGate::register();
+        // A new password ends the app sign-ins made with the old one.
+        Support\SignInTokens::register();
         $this->load_translations();
 
         // Register custom cron intervals.

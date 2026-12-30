@@ -9,6 +9,7 @@
 
 namespace Escalated\Api;
 
+use Escalated\Services\SsoHandoff;
 use Escalated\Services\SsoService;
 use Escalated\Services\SsoUserResolver;
 use Escalated\Services\TicketAccess;
@@ -30,6 +31,7 @@ class Sso_Controller extends Base_Controller
         register_rest_route($this->namespace, '/sso/login', [['methods' => 'GET', 'callback' => [$this, 'login'], 'permission_callback' => $open]]);
         register_rest_route($this->namespace, '/sso/saml/metadata', [['methods' => 'GET', 'callback' => [$this, 'metadata'], 'permission_callback' => $open]]);
         register_rest_route($this->namespace, '/sso/saml/acs', [['methods' => 'POST', 'callback' => [$this, 'saml_acs'], 'permission_callback' => $open]]);
+        register_rest_route($this->namespace, '/sso/complete', [['methods' => 'GET', 'callback' => [$this, 'complete'], 'permission_callback' => $open]]);
         register_rest_route($this->namespace, '/sso/oauth/callback', [['methods' => 'GET', 'callback' => [$this, 'oauth_callback'], 'permission_callback' => $open]]);
         register_rest_route($this->namespace, '/sso/jwt/callback', [['methods' => ['GET', 'POST'], 'callback' => [$this, 'jwt_callback'], 'permission_callback' => $open]]);
 
@@ -70,7 +72,11 @@ class Sso_Controller extends Base_Controller
         try {
             switch ($sso->getProvider()) {
                 case 'saml':
-                    return $this->redirect($sso->samlLoginUrl());
+                    $login = $sso->samlLogin();
+                    $response = $this->redirect($login['url']);
+                    $response->header('Set-Cookie', self::cookie(SsoHandoff::cookie($login['id']), '1', SsoHandoff::COOKIE_TTL));
+
+                    return $response;
                 case 'oauth':
                     $provider = $sso->oauthProvider();
                     $url = $provider->getAuthorizationUrl();
@@ -80,7 +86,7 @@ class Sso_Controller extends Base_Controller
                         'pkce' => $provider->getPkceCode(),
                     ], SsoService::SAML_REQUEST_TTL);
                     $response = $this->redirect($url);
-                    $response->header('Set-Cookie', self::OAUTH_COOKIE.'='.$handle.'; Path=/; Max-Age='.SsoService::SAML_REQUEST_TTL.'; HttpOnly; SameSite=Lax'.(is_ssl() ? '; Secure' : ''));
+                    $response->header('Set-Cookie', self::cookie(self::OAUTH_COOKIE, $handle, SsoService::SAML_REQUEST_TTL));
 
                     return $response;
                 case 'jwt':
@@ -119,7 +125,31 @@ class Sso_Controller extends Base_Controller
             return $this->error('escalated_not_found', __('Not found.', 'escalated'), 404);
         }
 
-        return $this->sign_in(fn () => $sso->validateSamlResponse((string) $request->get_param('SAMLResponse')));
+        $response = $request->get_param('SAMLResponse');
+        $response = is_string($response) ? $response : '';
+        try {
+            $identity = $sso->validateSamlResponse($response);
+            $request_id = $sso->samlRequestId($response);
+        } catch (SsoException $e) {
+            return $this->refuse($e);
+        }
+
+        // Without a request ID the IdP started the sign-in, which passes
+        // validation only when allow_idp_initiated is on.
+        return $request_id === null
+            ? $this->sign_in(static fn () => $identity)
+            : $this->redirect(add_query_arg('token', rawurlencode(SsoHandoff::seal($request_id, $identity)), SsoService::url('complete')), 303);
+    }
+
+    /** The second half of a SAML sign-in, in the browser that started it. */
+    public function complete(WP_REST_Request $request)
+    {
+        if ((new SsoService)->getProvider() !== 'saml') {
+            return $this->error('escalated_not_found', __('Not found.', 'escalated'), 404);
+        }
+        $token = $request->get_param('token');
+
+        return $this->sign_in(static fn () => SsoHandoff::open(is_string($token) ? $token : '', $_COOKIE));
     }
 
     public function oauth_callback(WP_REST_Request $request)
@@ -200,9 +230,15 @@ class Sso_Controller extends Base_Controller
         do_action('wp_login', $user->user_login, $user);
     }
 
+    private static function cookie(string $name, string $value, int $max_age): string
+    {
+        return $name.'='.$value.'; Path=/; Max-Age='.$max_age.'; HttpOnly; SameSite=Lax'.(is_ssl() ? '; Secure' : '');
+    }
+
     private function redirect(string $url, int $status = 302): WP_REST_Response
     {
         $response = new WP_REST_Response(null, $status);
+        $response->header('Cache-Control', 'no-store');
         $response->header('Location', $url);
 
         return $response;

@@ -85,4 +85,64 @@ class Test_Newsletter_Admin_Api extends WP_UnitTestCase
         $this->assertEquals(200, $response->get_status());
         $this->assertArrayHasKey('html', $response->get_data());
     }
+
+    private int $list_id = 0;
+
+    private function newsletter(string $status): int
+    {
+        $this->list_id = $this->list_id ?: (int) \Escalated\Models\Newsletter\NewsletterList::create(['name' => 'All', 'kind' => 'static', 'filter_json' => null, 'created_by' => 1]);
+
+        return (int) \Escalated\Models\Newsletter\Newsletter::create([
+            'subject' => 'Before',
+            'from_email' => 'news@example.com',
+            'target_list_id' => $this->list_id,
+            'body_markdown' => 'Hello',
+            'status' => $status,
+        ]);
+    }
+
+    private function change(int $id, string $subject): int
+    {
+        $request = new WP_REST_Request('PUT', '/escalated/v1/admin/newsletters/'.$id);
+        $request->set_header('Content-Type', 'application/json');
+        $request->set_body(wp_json_encode(['subject' => $subject, 'from_email' => 'news@example.com', 'target_list_id' => $this->list_id, 'body_markdown' => 'Hello']));
+
+        return $this->server->dispatch($request)->get_status();
+    }
+
+    private function subject(int $id): string
+    {
+        return \Escalated\Models\Newsletter\Newsletter::find($id)->subject;
+    }
+
+    public function test_a_newsletter_that_is_going_out_or_has_gone_out_cannot_be_changed(): void
+    {
+        wp_set_current_user($this->admin_id);
+        foreach (['sending', 'sent'] as $status) {
+            $id = $this->newsletter($status);
+            $this->assertSame(422, $this->change($id, 'After'), $status);
+            $this->assertSame('Before', $this->subject($id), $status);
+        }
+        $draft = $this->newsletter('draft');
+        $this->assertSame(200, $this->change($draft, 'After'));
+        $this->assertSame('After', $this->subject($draft));
+    }
+
+    public function test_changing_a_scheduled_newsletter_needs_the_send_permission(): void
+    {
+        $scheduled = $this->newsletter('scheduled');
+        $draft = $this->newsletter('draft');
+        $editor = $this->factory->user->create(['role' => 'escalated_admin']);
+        get_userdata($editor)->add_cap('escalated_newsletters_send', false);
+        clean_user_cache($editor);
+        wp_set_current_user($editor);
+
+        $this->assertSame(403, $this->change($scheduled, 'After'));
+        $this->assertSame('Before', $this->subject($scheduled));
+        $this->assertSame(200, $this->change($draft, 'After'));
+
+        wp_set_current_user($this->admin_id);
+        $this->assertSame(200, $this->change($scheduled, 'After'));
+        $this->assertSame('After', $this->subject($scheduled));
+    }
 }

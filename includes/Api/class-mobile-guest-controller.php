@@ -542,11 +542,12 @@ class Mobile_Guest_Controller extends Base_Controller
 
     /**
      * The API limit (the `api_rate_limit` setting, 60 a minute by default)
-     * counted per client IP, since these routes carry no API token.
+     * counted per client IP, since these routes and the password sign-in
+     * carry no API token.
      *
      * @return array{limit: int, remaining: int, retry_after: int|null}
      */
-    private static function api_attempt(): array
+    public static function api_attempt(): array
     {
         $limit = max(1, (int) Setting::get('api_rate_limit', 60));
         $key = 'escalated_api_ip_rate_'.md5(GuestRateLimiter::client_ip());

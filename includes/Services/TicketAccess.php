@@ -133,11 +133,11 @@ final class TicketAccess
     /** Reload the ticket and memberships, including when called inside a bypass. */
     public static function can_receive(int $ticket, int $user): bool
     {
-        if (! self::enabled()) {
-            return true;
-        }
         if (! self::is_staff($user)) {
             return false;
+        }
+        if (! self::enabled()) {
+            return true;
         }
 
         return self::run_as($user, static fn () => Ticket::find($ticket) !== null);

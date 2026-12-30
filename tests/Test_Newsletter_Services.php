@@ -158,4 +158,59 @@ class Test_Newsletter_Services extends WP_UnitTestCase
         $dispatcher->dispatch_batch();
         $this->assertLessThanOrEqual(1, $calls);
     }
+
+    public function test_a_click_goes_only_to_a_link_of_the_newsletter_it_was_mailed_in(): void
+    {
+        $contact = Contact::find_or_create_by_email('click@example.com', 'Click');
+        $newsletter = Newsletter::find((int) Newsletter::create([
+            'subject' => 'Hello',
+            'from_email' => 'sender@example.com',
+            'target_list_id' => 1,
+            'body_markdown' => '<a href="https://shop.example/a?x=1&amp;y=2">one</a> <a href="https://shop.example/b">two</a>',
+            'status' => 'sent',
+        ]));
+        global $wpdb;
+        $wpdb->insert(NewsletterDelivery::table(), [
+            'newsletter_id' => (int) $newsletter->id,
+            'contact_id' => (int) $contact->id,
+            'email_at_send' => 'click@example.com',
+            'status' => 'sent',
+            'tracking_token' => 'click-token',
+            'created_at' => current_time('mysql'),
+        ]);
+        // The plugin's own renderer makes no links; sites plug in one that does.
+        add_filter('escalated_newsletter_markdown_renderer', static fn ($html, $markdown) => $markdown, 10, 2);
+        $delivery = NewsletterDelivery::find_by_token('click-token');
+        $renderer = new NewsletterRenderer;
+
+        preg_match_all('#href="([^"]*/n/c/click-token[^"]*)"#', $renderer->render($delivery, $newsletter, $contact), $links);
+        $this->assertCount(2, $links[1]);
+        $query = [];
+        foreach ($links[1] as $i => $link) {
+            parse_str((string) wp_parse_url(html_entity_decode($link), PHP_URL_QUERY), $query[$i]);
+        }
+        $click = [\Escalated\Frontend\Newsletter_Public_Routes::class, 'click_target'];
+        $encode = static fn (string $url) => rtrim(strtr(base64_encode($url), '+/', '-_'), '=');
+
+        $this->assertSame('https://shop.example/a?x=1&y=2', $click('click-token', $query[0]['u'], $query[0]['s']));
+        $this->assertSame('https://shop.example/b', $click('click-token', $query[1]['u'], $query[1]['s']));
+
+        foreach (['', $query[1]['s'], 'x'] as $signature) {
+            $this->assertNull($click('click-token', $encode('https://elsewhere.example/'), $signature));
+        }
+        $this->assertNull($click('no-such-token', $query[1]['u'], ''));
+        $this->assertNull($click('click-token', ['a'], ''));
+
+        // Mailed before links were signed.
+        $this->assertSame('https://shop.example/a?x=1&y=2', $click('click-token', $encode('https://shop.example/a?x=1&amp;y=2'), ''));
+
+        // A signed link outlives a change of the text.
+        Newsletter::update((int) $newsletter->id, ['body_markdown' => 'Nothing here']);
+        $this->assertSame('https://shop.example/b', $click('click-token', $query[1]['u'], $query[1]['s']));
+        $this->assertNull($click('click-token', $query[1]['u'], ''));
+
+        $page = $renderer->render($delivery, $newsletter, $contact, null, false);
+        $this->assertStringNotContainsString('/n/c/', $page);
+        $this->assertStringContainsString('href="https://shop.example/b"', $page);
+    }
 }

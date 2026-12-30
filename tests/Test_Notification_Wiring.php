@@ -227,6 +227,25 @@ class Test_Notification_Wiring extends WP_UnitTestCase
         $this->assertStringContainsString('Here is the fix.', $mail->body);
     }
 
+    public function test_a_former_staff_assignee_gets_no_ticket_emails(): void
+    {
+        $ticket = $this->create_ticket();
+        (new AssignmentService)->assign((int) $ticket->id, $this->agent_id);
+        $author = $this->factory->user->create(['role' => 'escalated_agent']);
+        $email = get_userdata($this->agent_id)->user_email;
+
+        reset_phpmailer_instance();
+        $this->tickets->reply((int) $ticket->id, $author, 'While staff.');
+        $this->assertNotNull($this->mail_to($email));
+
+        get_userdata($this->agent_id)->set_role('subscriber');
+        clean_user_cache($this->agent_id);
+        reset_phpmailer_instance();
+        $this->tickets->reply((int) $ticket->id, $author, 'After leaving.');
+        $this->assertNull($this->mail_to($email));
+        $this->assertNotNull($this->mail_to(get_userdata($this->requester_id)->user_email));
+    }
+
     public function test_reply_email_is_not_sent_when_the_setting_is_off(): void
     {
         Setting::set('notification_ticket_reply', '0');

@@ -155,11 +155,9 @@ class ChatSessionService
             throw new \InvalidArgumentException('Agent cannot access this ticket.');
         }
 
-        ChatSession::update($session_id, [
-            'agent_id' => $agent_id,
-            'status' => 'active',
-            'accepted_at' => current_time('mysql'),
-        ]);
+        if (! ChatSession::accept_if_waiting($session_id, $agent_id)) {
+            throw new \InvalidArgumentException('Chat session is not in a waiting state.');
+        }
 
         // Assign the ticket to the agent
         $this->assignment_service->assign($session->ticket_id, $agent_id);

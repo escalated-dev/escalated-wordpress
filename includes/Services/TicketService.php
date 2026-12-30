@@ -102,7 +102,9 @@ class TicketService
         // unassigned so bad admin input can't 500 public submissions.
         $requester_id = null;
         $policy_mode = \Escalated\Models\Setting::get('guest_policy_mode', 'unassigned');
-        if ($policy_mode === 'guest_user') {
+        // The shared user must not stand in for a mail sender nobody could
+        // identify, or it would be sent that ticket's mail.
+        if ($policy_mode === 'guest_user' && ($guest_email !== '' || ($data['channel'] ?? 'web') !== 'email')) {
             $guest_user_id = (int) \Escalated\Models\Setting::get('guest_policy_user_id', 0);
             if ($guest_user_id > 0) {
                 $requester_id = $guest_user_id;

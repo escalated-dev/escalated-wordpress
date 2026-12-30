@@ -244,6 +244,42 @@ class Test_Chat_Transfer extends WP_UnitTestCase
         $this->assertSame([], $this->delivered());
     }
 
+    public function test_a_chat_is_accepted_once_and_only_by_staff(): void
+    {
+        $chats = new ChatSessionService;
+        $session = $chats->start('Visitor', 'visitor@example.com', 'Hello', $this->department());
+        ChatSession::update((int) $session->id, ['status' => 'waiting', 'agent_id' => null]);
+        $id = (int) $session->id;
+
+        try {
+            $chats->accept($id, $this->factory->user->create(['role' => 'subscriber']));
+            $this->fail('a customer accepted a chat');
+        } catch (InvalidArgumentException $e) {
+            $this->assertSame('waiting', ChatSession::find($id)->status);
+        }
+
+        // Another agent takes the chat after this one has read it as waiting.
+        $raced = false;
+        $race = function ($sql) use (&$raced, $id) {
+            if (! $raced && preg_match('/^\s*UPDATE/i', $sql) && str_contains($sql, 'chat_sessions')) {
+                $raced = true;
+                ChatSession::update($id, ['status' => 'active', 'agent_id' => $this->from_agent]);
+            }
+
+            return $sql;
+        };
+        add_filter('query', $race);
+        try {
+            $chats->accept($id, $this->to_agent);
+            $this->fail('a chat was accepted twice');
+        } catch (InvalidArgumentException $e) {
+            $this->assertTrue($raced);
+        } finally {
+            remove_filter('query', $race);
+        }
+        $this->assertSame($this->from_agent, (int) ChatSession::find($id)->agent_id);
+    }
+
     public function test_chat_transferred_is_offered_to_webhooks_and_workflows(): void
     {
         $this->assertContains('chat.transferred', EventVocabulary::WEBHOOK_EVENTS);

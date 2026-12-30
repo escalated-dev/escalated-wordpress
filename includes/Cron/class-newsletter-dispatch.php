@@ -48,8 +48,17 @@ class Newsletter_Dispatch
         )) ?: [];
 
         $planner = new NewsletterPlanner(new ContactSegmentResolver, new BounceSuppressionStore);
-        foreach ($rows as $newsletter) {
-            $planner->plan($newsletter);
+        foreach ($rows as $row) {
+            // It may have been edited since it was selected.
+            $claimed = $wpdb->query($wpdb->prepare(
+                "UPDATE {$table} SET status = 'sending' WHERE id = %d AND status = 'scheduled' AND scheduled_at <= %s",
+                (int) $row->id,
+                $now
+            ));
+            $newsletter = $claimed === 1 ? Newsletter::find((int) $row->id) : null;
+            if ($newsletter) {
+                $planner->plan($newsletter);
+            }
         }
     }
 }

@@ -294,6 +294,13 @@ class Admin_Tickets
                     wp_die(esc_html__('Permission denied.', 'escalated'));
                 }
                 $assigned_to = isset($_POST['assigned_to']) ? absint($_POST['assigned_to']) : 0;
+                if ($assigned_to) {
+                    $ticket = Ticket::find($ticket_id);
+                    if (! $ticket || ! \Escalated\Services\AssignmentService::can_take($ticket, $assigned_to)) {
+                        $redirect = add_query_arg('message', 'error', $redirect);
+                        break;
+                    }
+                }
                 Ticket::update($ticket_id, ['assigned_to' => $assigned_to ?: null]);
                 TicketActivity::create([
                     'ticket_id' => $ticket_id,

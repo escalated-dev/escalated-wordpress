@@ -42,8 +42,16 @@ class Postmark_Adapter
     {
         $json = $request->get_json_params();
 
-        $from_email = $json['FromFull']['Email'] ?? ($json['From'] ?? '');
-        $from_name = $json['FromFull']['Name'] ?? null;
+        // From is the whole header and FromFull one mailbox of it, so when
+        // both are given they must name the same one.
+        $full = $json['FromFull']['Email'] ?? null;
+        $listed = (string) ($json['From'] ?? $full);
+        $sender = Address_Parser::sender($listed);
+        if ($full !== null && strcasecmp(Address_Parser::sender((string) $full)['email'], $sender['email']) !== 0) {
+            $sender = Address_Parser::unknown($listed);
+        }
+        $from_email = $sender['email'];
+        $from_name = $from_email !== '' && ! empty($json['FromFull']['Name']) ? $json['FromFull']['Name'] : ($sender['name'] !== '' ? $sender['name'] : null);
 
         // Get the first "To" recipient.
         $to_email = '';

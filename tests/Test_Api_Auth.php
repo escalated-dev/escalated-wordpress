@@ -6,6 +6,10 @@
 
 use Escalated\Api\Auth_Controller;
 use Escalated\Models\ApiToken;
+use Escalated\Models\Setting;
+use Escalated\Models\TwoFactor;
+use Escalated\Services\TwoFactorService;
+use Escalated\Support\MobileLoginLimiter;
 
 class Test_Api_Auth extends WP_UnitTestCase
 {
@@ -74,5 +78,178 @@ class Test_Api_Auth extends WP_UnitTestCase
         $logout->set_header('Authorization', 'Bearer '.$token);
         $this->assertTrue($this->controller()->logout($logout)->get_data()['success']);
         $this->assertNull(ApiToken::find_by_token($token));
+    }
+
+    private function user(string $login, string $role = 'subscriber'): int
+    {
+        return self::factory()->user->create([
+            'role' => $role,
+            'user_login' => $login,
+            'user_pass' => 'secret123',
+            'user_email' => $login.'@example.com',
+        ]);
+    }
+
+    private function dispatch(string $method, string $route, array $params, ?string $token = null): WP_REST_Response
+    {
+        $request = new WP_REST_Request($method, '/escalated/v1/'.$route);
+        if ($token !== null) {
+            $request->set_header('Authorization', 'Bearer '.$token);
+        }
+        $request->set_body_params($params);
+
+        return rest_do_request($request);
+    }
+
+    private function sign_in(string $username, string $password, array $extra = []): WP_REST_Response
+    {
+        return $this->dispatch('POST', 'auth/login', ['username' => $username, 'password' => $password] + $extra);
+    }
+
+    public function test_changing_the_email_needs_the_current_password(): void
+    {
+        $id = $this->user('mailer');
+        $token = ApiToken::create_token($id, 'Reader', ['agent'])['token'];
+        $change = fn (array $params) => $this->dispatch('PUT', 'auth/profile', $params, $token)->get_status();
+
+        $this->assertSame(422, $change(['email' => 'new@example.com']));
+        $this->assertSame(422, $change(['email' => 'new@example.com', 'current_password' => 'wrong']));
+        $this->assertSame('mailer@example.com', get_userdata($id)->user_email);
+
+        // Neither another field nor the same address needs it.
+        $this->assertSame(200, $change(['display_name' => 'Mailer', 'email' => 'mailer@example.com']));
+
+        $this->assertSame(200, $change(['email' => 'new@example.com', 'current_password' => 'secret123']));
+        $this->assertSame('new@example.com', get_userdata($id)->user_email);
+    }
+
+    public function test_guesses_at_the_current_password_are_limited(): void
+    {
+        $id = $this->user('mailer2');
+        $token = ApiToken::create_token($id, 'Reader', ['agent'])['token'];
+        for ($i = 0; $i < 5; $i++) {
+            $this->assertSame(422, $this->dispatch('PUT', 'auth/profile', ['email' => 'new@example.com', 'current_password' => 'wrong'], $token)->get_status());
+        }
+
+        $response = $this->dispatch('PUT', 'auth/profile', ['email' => 'new@example.com', 'current_password' => 'secret123'], $token);
+
+        $this->assertSame(429, $response->get_status());
+        $this->assertGreaterThan(0, (int) $response->get_headers()['Retry-After']);
+        $this->assertSame('mailer2@example.com', get_userdata($id)->user_email);
+    }
+
+    public function test_failed_sign_ins_are_limited_per_account_and_address(): void
+    {
+        $this->user('limited');
+        $this->user('other');
+        for ($i = 0; $i < 5; $i++) {
+            // The login name and the email count together.
+            $this->assertSame(401, $this->sign_in($i % 2 ? 'limited' : 'Limited@example.com', 'wrong')->get_status());
+        }
+
+        $this->assertSame(429, $this->sign_in('limited', 'secret123')->get_status());
+        $this->assertSame(200, $this->sign_in('other', 'secret123')->get_status());
+        $address = $_SERVER['REMOTE_ADDR'] ?? null;
+        $_SERVER['REMOTE_ADDR'] = '203.0.113.9';
+        try {
+            $this->assertSame(200, $this->sign_in('limited', 'secret123')->get_status());
+        } finally {
+            $_SERVER['REMOTE_ADDR'] = $address;
+        }
+    }
+
+    public function test_failed_sign_ins_are_limited_per_account_from_everywhere(): void
+    {
+        $address = $_SERVER['REMOTE_ADDR'] ?? null;
+        try {
+            // The owner's address has signed in before.
+            $_SERVER['REMOTE_ADDR'] = '2001:db8:1:1::1';
+            MobileLoginLimiter::succeeded('all@example.com');
+            for ($i = 0; $i < MobileLoginLimiter::ACCOUNT_FAILURES_PER_HOUR; $i++) {
+                $_SERVER['REMOTE_ADDR'] = '10.0.'.intdiv($i, 250).'.'.($i % 250);
+                $this->assertNull(MobileLoginLimiter::attempt('all@example.com'));
+            }
+            $_SERVER['REMOTE_ADDR'] = '203.0.113.9';
+            $this->assertNotNull(MobileLoginLimiter::attempt('all@example.com'));
+
+            // Known by its /64 network.
+            $_SERVER['REMOTE_ADDR'] = '2001:db8:1:1::2';
+            $this->assertNull(MobileLoginLimiter::attempt('all@example.com'));
+        } finally {
+            $_SERVER['REMOTE_ADDR'] = $address;
+        }
+    }
+
+    public function test_a_staff_sign_in_needs_the_second_factor(): void
+    {
+        add_filter('escalated_access_two_factor', '__return_true');
+        $id = $this->user('second', 'escalated_agent');
+        $service = new TwoFactorService;
+        $secret = $service->generate_secret();
+        $codes = $service->generate_recovery_codes();
+        TwoFactor::confirm(TwoFactor::find(TwoFactor::create(['user_id' => $id, 'secret' => $secret, 'recovery_codes' => $codes])), 0);
+        $code = $service->generate_totp($secret, (int) floor(time() / 30));
+
+        $without = $this->sign_in('second', 'secret123');
+        $this->assertSame(403, $without->get_status());
+        $this->assertTrue($without->get_data()['data']['two_factor_required']);
+        $this->assertSame(422, $this->sign_in('second', 'secret123', ['code' => '000000'])->get_status());
+        // Without the right password the code is neither checked nor used.
+        $this->assertSame(401, $this->sign_in('second', 'wrong', ['code' => $code])->get_status());
+        $this->assertSame([], ApiToken::for_user($id));
+
+        $this->assertSame(200, $this->sign_in('second', 'secret123', ['code' => $code])->get_status());
+        $this->assertSame(422, $this->sign_in('second', 'secret123', ['code' => $code])->get_status(), 'a code worked twice');
+        $this->assertSame(200, $this->sign_in('second', 'secret123', ['recovery_code' => $codes[0]])->get_status());
+    }
+
+    public function test_required_two_factor_refuses_staff_who_have_not_set_it_up_and_no_one_else(): void
+    {
+        add_filter('escalated_access_two_factor', '__return_true');
+        Setting::set('two_factor_required', '1');
+        $id = $this->user('unenrolled', 'escalated_agent');
+        $this->user('customer');
+
+        $this->assertSame(403, $this->sign_in('unenrolled', 'secret123')->get_status());
+        $this->assertSame([], ApiToken::for_user($id));
+        $this->assertSame(200, $this->sign_in('customer', 'secret123')->get_status());
+    }
+
+    /** @dataProvider password_changes */
+    public function test_a_new_password_ends_app_sign_ins_and_keeps_other_tokens(callable $change): void
+    {
+        $id = $this->user('reset', 'escalated_agent');
+        $signed_in = $this->sign_in('reset', 'secret123')->get_data()['token'];
+        $refreshed = $this->dispatch('POST', 'auth/refresh', [], $signed_in)->get_data()['token'];
+        $integration = ApiToken::create_token($id, 'Integration', ['agent'])['token'];
+        $assistant = ApiToken::create_token($id, 'Assistant', ['agent'], ApiToken::KIND_MCP)['token'];
+        $other = ApiToken::create_token($this->user('bystander'), ApiToken::SIGN_IN_NAME, ['customer'])['token'];
+
+        $change($id);
+
+        $this->assertNull(ApiToken::find_by_token($refreshed));
+        foreach ([$integration, $assistant, $other] as $kept) {
+            $this->assertNotNull(ApiToken::find_by_token($kept));
+        }
+    }
+
+    public function password_changes(): array
+    {
+        return [
+            'reset' => [static fn (int $id) => reset_password(get_userdata($id), 'another456')],
+            'profile' => [static fn (int $id) => wp_update_user(['ID' => $id, 'user_pass' => 'another456'])],
+            'another plugin' => [static fn (int $id) => wp_set_password('another456', $id)],
+        ];
+    }
+
+    public function test_other_profile_changes_and_a_rehash_keep_app_sign_ins(): void
+    {
+        $id = $this->user('steady');
+        $token = $this->sign_in('steady', 'secret123')->get_data()['token'];
+
+        wp_update_user(['ID' => $id, 'display_name' => 'Steady']);
+        wp_set_password('secret123', $id);
+
+        $this->assertNotNull(ApiToken::find_by_token($token));
     }
 }

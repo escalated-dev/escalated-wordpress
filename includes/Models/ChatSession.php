@@ -152,6 +152,27 @@ class ChatSession
     }
 
     /**
+     * Give a session to an agent only if it is still waiting. True when this
+     * call took it, so two agents cannot accept the same chat.
+     */
+    public static function accept_if_waiting(int $id, int $agent_id): bool
+    {
+        $wpdb = \Escalated\Escalated::db();
+        $table = static::table();
+        $now = current_time('mysql');
+
+        return (int) $wpdb->query(
+            $wpdb->prepare(
+                "UPDATE {$table} SET status = 'active', agent_id = %d, accepted_at = %s, updated_at = %s WHERE id = %d AND status = 'waiting'",
+                $agent_id,
+                $now,
+                $now,
+                $id
+            )
+        ) === 1;
+    }
+
+    /**
      * Get idle sessions (no activity within cutoff).
      */
     public static function get_idle(string $cutoff): array

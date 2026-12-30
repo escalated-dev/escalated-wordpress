@@ -19,6 +19,9 @@ class Newsletter_Controller extends Base_Controller
 {
     use NewsletterHttp;
 
+    /** The statuses in which a newsletter has not gone out yet. */
+    private const EDITABLE = ['draft', 'scheduled'];
+
     public function register_routes(): void
     {
         if (! NewsletterConfig::is_enabled()) {
@@ -176,8 +179,8 @@ class Newsletter_Controller extends Base_Controller
         if (! $newsletter) {
             return $this->error('escalated_newsletter_not_found', __('Newsletter not found.', 'escalated'), 404);
         }
-        if (! in_array($newsletter->status, ['draft', 'scheduled'], true)) {
-            return $this->error('escalated_unprocessable', __('Only drafts and scheduled newsletters can be edited.', 'escalated'), 422);
+        if (! in_array($newsletter->status, self::EDITABLE, true)) {
+            return $this->not_editable();
         }
 
         return $this->inertia('Escalated/Admin/Newsletters/Edit', $this->compose_props() + ['newsletter' => $newsletter]);
@@ -190,17 +193,24 @@ class Newsletter_Controller extends Base_Controller
         if (! $newsletter) {
             return $this->error('escalated_newsletter_not_found', __('Newsletter not found.', 'escalated'), 404);
         }
+        if (! in_array($newsletter->status, self::EDITABLE, true)) {
+            return $this->not_editable();
+        }
         $data = $this->validate_form($request);
         if (is_wp_error($data)) {
             return $data;
         }
-        if (in_array($data['status'], ['scheduled', 'sending'], true)) {
+        // A scheduled newsletter goes out as it stands, so changing one is as
+        // good as sending it.
+        if ($newsletter->status !== 'draft' || $data['status'] !== 'draft') {
             $send = $this->newsletters_send_check();
             if (is_wp_error($send)) {
                 return $send;
             }
         }
-        Newsletter::update($id, $data);
+        if (! Newsletter::update_from($id, (string) $newsletter->status, $data)) {
+            return $this->not_editable();
+        }
         if ($data['status'] === 'sending') {
             $updated = Newsletter::find($id);
             if ($updated) {
@@ -209,6 +219,11 @@ class Newsletter_Controller extends Base_Controller
         }
 
         return $this->redirect_response(rest_url('escalated/v1/admin/newsletters/'.$id));
+    }
+
+    private function not_editable(): WP_Error
+    {
+        return $this->error('escalated_unprocessable', __('Only drafts and scheduled newsletters can be edited.', 'escalated'), 422);
     }
 
     public function destroy(WP_REST_Request $request)

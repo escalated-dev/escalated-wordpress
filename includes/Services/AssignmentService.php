@@ -8,6 +8,12 @@ use Escalated\Models\TicketActivity;
 
 class AssignmentService
 {
+    /** Whether a user can be given a ticket: staff who can see it. */
+    public static function can_take(object $ticket, int $agent_id): bool
+    {
+        return TicketAccess::is_staff($agent_id) && TicketAccess::allows((array) $ticket, $agent_id);
+    }
+
     /**
      * Assign a ticket to an agent.
      *
@@ -18,12 +24,18 @@ class AssignmentService
      * @param  int  $agent_id  WordPress user ID of the agent.
      * @param  int|null  $causer_id  User who triggered the assignment (null for system).
      * @return object The updated ticket.
+     *
+     * @throws \InvalidArgumentException when the ticket does not exist, or the
+     *                                   agent is not staff who can see it
      */
     public function assign(int $ticket_id, int $agent_id, ?int $causer_id = null): object
     {
         $ticket = Ticket::find($ticket_id);
         if (! $ticket) {
             throw new \InvalidArgumentException('Ticket not found.');
+        }
+        if (! self::can_take($ticket, $agent_id)) {
+            throw new \InvalidArgumentException('Agent cannot access this ticket.');
         }
 
         $old_agent_id = $ticket->assigned_to;

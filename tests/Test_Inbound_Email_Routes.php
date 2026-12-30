@@ -538,6 +538,75 @@ class Test_Inbound_Email_Routes extends WP_UnitTestCase
         $this->assertSame(1, $this->reply_count($ticket));
     }
 
+    public function test_an_address_inside_a_display_name_is_not_the_sender(): void
+    {
+        $victim = $this->factory->user->create(['user_email' => 'victim@corp.example']);
+        foreach (['"x <victim@corp.example>" <'.self::SENDER.'>', '(<victim@corp.example>) '.self::SENDER] as $from) {
+            foreach ([
+                $this->mailgun(['from' => $from]),
+                $this->ses($from),
+                $this->postmark(['From' => $from, 'MessageID' => wp_generate_uuid4(), 'Headers' => []]),
+            ] as $response) {
+                $this->assertSame(200, $response->get_status(), wp_json_encode($response->get_data()));
+                $ticket = Ticket::find((int) $response->get_data()['ticket_id']);
+                $this->assertSame(self::SENDER, $ticket->guest_email);
+                $this->assertNotSame($victim, (int) $ticket->requester_id);
+            }
+            Escalated::db()->query('DELETE FROM '.Escalated::table('inbound_emails'));
+        }
+    }
+
+    public function test_mail_with_several_senders_comes_from_nobody(): void
+    {
+        $member = $this->factory->user->create(['user_email' => 'member@customer.example']);
+        $shared = $this->factory->user->create(['user_email' => 'shared@customer.example']);
+        Setting::set('guest_policy_mode', 'guest_user');
+        Setting::set('guest_policy_user_id', (string) $shared);
+        $from = 'member@customer.example, '.self::SENDER;
+
+        foreach ([
+            $this->mailgun(['from' => $from]),
+            $this->ses($from),
+            $this->postmark(['From' => $from, 'FromFull' => ['Email' => 'member@customer.example', 'Name' => 'Member']]),
+        ] as $response) {
+            $this->assertSame(200, $response->get_status(), wp_json_encode($response->get_data()));
+            $ticket = Ticket::find((int) $response->get_data()['ticket_id']);
+            $this->assertSame('', (string) $ticket->guest_email);
+            $this->assertSame(0, (int) $ticket->requester_id);
+        }
+    }
+
+    public function test_two_from_headers_name_no_sender(): void
+    {
+        $response = $this->ses(self::SENDER."\r\nFROM: member@customer.example");
+
+        $this->assertSame(200, $response->get_status(), wp_json_encode($response->get_data()));
+        $this->assertSame('', (string) Ticket::find((int) $response->get_data()['ticket_id'])->guest_email);
+    }
+
+    /** @dataProvider from_headers */
+    public function test_reads_the_one_sender_of_a_from_header(string $header, string $email, ?string $name = null): void
+    {
+        $this->assertSame(['email' => $email, 'name' => $name ?? $header], \Escalated\Mail\Address_Parser::sender($header));
+    }
+
+    public function from_headers(): array
+    {
+        return [
+            'bare address' => ['jane@example.com', 'jane@example.com', ''],
+            'name' => ['Jane Doe <jane@example.com>', 'jane@example.com', 'Jane Doe'],
+            'quoted name' => ['"Doe, Jane" <jane@example.com>', 'jane@example.com', 'Doe, Jane'],
+            'unquoted comma in name' => ['Doe, Jane <jane@example.com>', 'jane@example.com', 'Doe, Jane'],
+            'address as the name' => ['jane@example.com <jane@example.com>', 'jane@example.com', 'jane@example.com'],
+            'unclosed quote' => ['Jane "JD <jane@example.com>', 'jane@example.com', 'Jane "JD'],
+            'two bracketed addresses' => ['<a@example.com> <b@example.org>', ''],
+            'an address after the brackets' => ['<a@example.com> b@example.org', ''],
+            'spaces around the at sign' => ['a@example.com, b @ example.org', ''],
+            'group' => ['Team: a@example.com, b@example.org;', ''],
+            'no address' => ['Jane Doe', ''],
+        ];
+    }
+
     public function test_redelivered_email_opens_only_one_ticket(): void
     {
         $before = $this->ticket_count();
