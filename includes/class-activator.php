@@ -113,8 +113,10 @@ class Activator
 
         update_option(self::INCOMPLETE_TABLES, $incomplete, false);
         update_option(self::TABLES_RETRY, time() + MINUTE_IN_SECONDS, true);
-        update_option('escalated_schema_version', self::SCHEMA_VERSION.self::INCOMPLETE);
-        if (isset(wp_load_alloptions()[self::TABLES_RETRY]) && get_option(self::INCOMPLETE_TABLES) === $incomplete) {
+        // Without its list only the whole upgrade finds these tables again.
+        $listed = get_option(self::INCOMPLETE_TABLES) === $incomplete;
+        update_option('escalated_schema_version', $listed ? self::SCHEMA_VERSION.self::INCOMPLETE : '');
+        if ($listed && isset(wp_load_alloptions()[self::TABLES_RETRY])) {
             update_option('escalated_version', ESCALATED_VERSION);
         }
     }
@@ -260,9 +262,6 @@ class Activator
      */
     private static function create_tables(): void
     {
-        // First: it sets $wpdb and $charset_collate for WordPress's own tables.
-        require_once ABSPATH.'wp-admin/includes/upgrade.php';
-
         $wpdb = \Escalated\Escalated::db();
         $charset_collate = $wpdb->get_charset_collate();
         $prefix = $wpdb->prefix.'escalated_';
@@ -1469,7 +1468,6 @@ class Activator
      */
     public static function create_newsletter_tables(): void
     {
-        require_once ABSPATH.'wp-admin/includes/upgrade.php';
         $wpdb = \Escalated\Escalated::db();
         $prefix = $wpdb->prefix.'escalated_';
         $charset_collate = $wpdb->get_charset_collate();

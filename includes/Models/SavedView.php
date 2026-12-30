@@ -143,8 +143,6 @@ class SavedView
         $table = static::table();
         $charset_collate = $wpdb->get_charset_collate();
 
-        require_once ABSPATH.'wp-admin/includes/upgrade.php';
-
         $sql = "CREATE TABLE {$table} (
             id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
             name VARCHAR(255) NOT NULL,
@@ -158,6 +156,6 @@ class SavedView
             KEY user_id (user_id)
         ) $charset_collate;";
 
-        dbDelta($sql);
+        Escalated::schema_delta($sql);
     }
 }

@@ -599,6 +599,13 @@ class Test_Activator extends WP_UnitTestCase
         }, 'escalated_');
     }
 
+    /** WordPress's upgrade file sets globals where it is first loaded, which this process did long ago. */
+    public function test_creating_tables_leaves_the_global_connection_alone(): void
+    {
+        exec(escapeshellarg(PHP_BINARY).' '.escapeshellarg(__DIR__.'/fixtures/separate-schema.php').' 2>&1', $output, $status);
+        $this->assertSame([0, 'ok'], [$status, implode("\n", $output)]);
+    }
+
     public function test_a_new_schema_is_installed_whole_while_a_retry_waits(): void
     {
         $this->on_own_tables(function (wpdb $connection): void {

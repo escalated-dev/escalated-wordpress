@@ -144,6 +144,11 @@ class Escalated
             return [];
         }
 
+        // In its own scope: the file sets the global $wpdb and $charset_collate.
+        (static function (): void {
+            require_once ABSPATH.'wp-admin/includes/upgrade.php';
+        })();
+
         global $wpdb;
         $original = $wpdb;
         $wpdb = self::db();
