@@ -488,6 +488,19 @@ class Test_Roles_Permissions extends WP_UnitTestCase
         $this->assertSame(422, $create($this->admin_id));
     }
 
+    public function test_with_the_switch_off_an_api_token_is_held_to_its_makers_capabilities(): void
+    {
+        $maker = $this->user_with(['ticket.view', 'api_token.manage']);
+        $less = $this->user_with(['ticket.view']);
+        $more = $this->user_with(['ticket.view', 'ticket.assign']);
+        $this->switch_on(false);
+        $token = $this->token_for($maker);
+        $create = fn (int $user) => $this->call($token, 'POST', 'admin/api-tokens', ['name' => 'Desk', 'user_id' => $user])->get_status();
+
+        $this->assertSame(201, $create($less));
+        $this->assertSame(422, $create($more));
+    }
+
     public function test_a_ticket_is_only_assigned_to_staff(): void
     {
         $ticket = $this->ticket();

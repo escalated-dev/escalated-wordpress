@@ -180,6 +180,41 @@ class Test_Api_Auth extends WP_UnitTestCase
         }
     }
 
+    public function test_simultaneous_attempts_are_counted_one_at_a_time(): void
+    {
+        $key = 'escalated_login_test';
+        $lock = MobileLoginLimiter::lock_name($key);
+        $other = new wpdb(DB_USER, DB_PASSWORD, DB_NAME, DB_HOST);
+        $this->assertSame('1', $other->get_var($other->prepare('SELECT GET_LOCK(%s, 0)', $lock)));
+        $this->assertNotNull(MobileLoginLimiter::hit($key, 1, 60), 'went on while another attempt was being counted');
+        $this->assertFalse(get_transient($key));
+
+        $other->query($other->prepare('SELECT RELEASE_LOCK(%s)', $lock));
+        $this->assertNull(MobileLoginLimiter::hit($key, 1, 60));
+        $this->assertNotNull(MobileLoginLimiter::hit($key, 1, 60));
+        $this->assertSame('1', $other->get_var($other->prepare('SELECT IS_FREE_LOCK(%s)', $lock)));
+        $other->close();
+    }
+
+    public function test_too_many_codes_at_sign_in_say_when_to_try_again(): void
+    {
+        add_filter('escalated_access_two_factor', '__return_true');
+        $id = $this->user('codes', 'escalated_agent');
+        $service = new TwoFactorService;
+        $record = TwoFactor::find(TwoFactor::create(['user_id' => $id, 'secret' => $service->generate_secret(), 'recovery_codes' => $service->generate_recovery_codes()]));
+        TwoFactor::confirm($record, 0);
+        for ($i = 0; $i < 5; $i++) {
+            TwoFactor::count_attempt($record, 5, 60);
+        }
+
+        $response = $this->sign_in('codes', 'secret123', ['code' => '000000']);
+        $this->assertSame(429, $response->get_status());
+        $retry_after = $response->get_data()['retry_after'];
+        $this->assertGreaterThan(0, $retry_after);
+        $this->assertLessThanOrEqual(60, $retry_after);
+        $this->assertSame((string) $retry_after, $response->get_headers()['Retry-After']);
+    }
+
     public function test_a_staff_sign_in_needs_the_second_factor(): void
     {
         add_filter('escalated_access_two_factor', '__return_true');

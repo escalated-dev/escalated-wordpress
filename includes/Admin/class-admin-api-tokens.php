@@ -55,7 +55,8 @@ class Admin_Api_Tokens
                 $name = sanitize_text_field(wp_unslash($_POST['name'] ?? ''));
                 $abilities = isset($_POST['abilities']) ? array_map('sanitize_text_field', wp_unslash((array) $_POST['abilities'])) : ['*'];
                 $abilities = array_values(array_intersect(ApiToken::ABILITIES, $abilities));
-                if ($abilities === []) {
+                // The sign-in name marks tokens that end with a password change.
+                if ($abilities === [] || $name === ApiToken::SIGN_IN_NAME) {
                     $redirect = add_query_arg('message', 'error', $redirect);
                     break;
                 }

@@ -81,7 +81,7 @@ class Newsletter_Public_Routes
 
     private function handle_click(string $token): void
     {
-        $target = self::click_target($token, wp_unslash($_GET['u'] ?? ''), wp_unslash($_GET['s'] ?? ''));
+        $target = self::click_target($token, wp_unslash($_GET['u'] ?? ''), wp_unslash($_GET[NewsletterRenderer::SIGNATURE_PARAM] ?? ''));
         if ($target === null) {
             wp_die(esc_html__('This link does not work.', 'escalated'), '', ['response' => 400]);
         }
@@ -95,7 +95,7 @@ class Newsletter_Public_Routes
      * mailed in.
      *
      * @param  mixed  $encoded  The `u` parameter.
-     * @param  mixed  $signature  The `s` parameter.
+     * @param  mixed  $signature  The signature parameter.
      */
     public static function click_target(string $token, $encoded, $signature): ?string
     {

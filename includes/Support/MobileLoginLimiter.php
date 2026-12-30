@@ -2,6 +2,7 @@
 
 namespace Escalated\Support;
 
+use Escalated\Escalated;
 use Escalated\Services\GuestRateLimiter;
 
 /**
@@ -24,12 +25,15 @@ final class MobileLoginLimiter
 
     public const ACCOUNT_FAILURES_PER_HOUR = 500;
 
+    /** Seconds to wait for another attempt that is being counted. */
+    private const LOCK_WAIT = 3;
+
     /** Seconds an address that signed in is remembered. */
     public const KNOWN_FOR = 30 * DAY_IN_SECONDS;
 
     /**
      * Count an attempt. Seconds to wait when it is over a limit, else null.
-     * Counted before the password is checked; succeeded() takes it off again.
+     * Counted before the password is checked.
      *
      * @param  string  $account  The account's email, or what was typed when
      *                           there is no such account.
@@ -52,20 +56,40 @@ final class MobileLoginLimiter
     public static function succeeded(string $account): void
     {
         delete_transient(self::key('pair', $account, true));
-        $all = self::key('all', $account);
-        $window = get_transient($all);
-        if (is_array($window) && $window['count'] > 0 && $window['reset'] > time()) {
-            $window['count']--;
-            set_transient($all, $window, $window['reset'] - time());
-        }
         set_transient(self::key('known', $account, true), 1, self::KNOWN_FOR);
     }
 
     /**
      * Count one attempt in a fixed window. Seconds until the window ends when
-     * it is already full, else null.
+     * it is already full, else null. A database lock makes simultaneous
+     * attempts count one after another; an attempt that cannot get it in time
+     * has to be made again.
      */
     public static function hit(string $key, int $limit, int $seconds): ?int
+    {
+        $db = Escalated::db();
+        $lock = self::lock_name($key);
+        // Null where the database has no such locks: count without one.
+        $locked = $db->get_var($db->prepare('SELECT GET_LOCK(%s, %d)', $lock, self::LOCK_WAIT));
+        if ($locked !== null && (int) $locked !== 1) {
+            return 1;
+        }
+        try {
+            return self::count($key, $limit, $seconds);
+        } finally {
+            if ($locked !== null) {
+                $db->query($db->prepare('SELECT RELEASE_LOCK(%s)', $lock));
+            }
+        }
+    }
+
+    /** Lock names are shared by every site on the database server. */
+    public static function lock_name(string $key): string
+    {
+        return 'escalated_'.md5(DB_NAME.Escalated::table('api_tokens').$key);
+    }
+
+    private static function count(string $key, int $limit, int $seconds): ?int
     {
         $now = time();
         $window = get_transient($key);

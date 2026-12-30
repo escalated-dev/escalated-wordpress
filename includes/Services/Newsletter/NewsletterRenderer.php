@@ -18,6 +18,9 @@ class NewsletterRenderer
 {
     private const ALLOWED_SCHEMES = ['http', 'https', 'mailto', 'tel'];
 
+    /** The query parameter with a link's signature. Not `s`, which is WordPress's search. */
+    public const SIGNATURE_PARAM = 'escalated_sig';
+
     /** A link: what comes before the address, its quote, the address. */
     private const LINK = '#(<a\s[^>]*\bhref=)("|\')(.*?)\2#i';
 
@@ -204,7 +207,7 @@ class NewsletterRenderer
             $target = self::link_target($href);
             $encoded = rtrim(strtr(base64_encode($target), '+/', '-_'), '=');
             $tracked = untrailingslashit(home_url()).'/escalated/n/c/'.$delivery->tracking_token.'?u='.$encoded
-                .'&amp;s='.$this->click_signature((string) $delivery->tracking_token, $target);
+                .'&amp;'.self::SIGNATURE_PARAM.'='.$this->click_signature((string) $delivery->tracking_token, $target);
 
             return "{$prefix}{$quote}{$tracked}{$quote}";
         }, $html);

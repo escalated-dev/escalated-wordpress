@@ -19,6 +19,7 @@ namespace Escalated\Api;
 
 use Escalated\Models\ApiToken;
 use Escalated\Models\AuditLog;
+use Escalated\Models\TwoFactor;
 use Escalated\Services\TicketAccess;
 use Escalated\Support\MobileLoginLimiter;
 use Escalated\Support\TwoFactorGate;
@@ -312,8 +313,9 @@ class Auth_Controller extends Base_Controller
      * when it does not.
      *
      * @param  \WP_User  $user
+     * @return WP_REST_Response|\WP_Error|null
      */
-    private function two_factor_error($user, array $input): ?\WP_Error
+    private function two_factor_error($user, array $input)
     {
         try {
             $refusal = TwoFactorGate::sign_in_refusal((int) $user->ID, $input);
@@ -328,9 +330,12 @@ class Auth_Controller extends Base_Controller
                 ? __('Two-factor authentication is required.', 'escalated')
                 : __('Set up two-factor authentication to continue.', 'escalated'), ['status' => 403, 'two_factor_required' => true]);
         }
-        if ($refusal !== 'throttled') {
-            AuditLog::record('two_factor.challenge_failed', 'User', (int) $user->ID, null, null, (int) $user->ID);
+        if ($refusal === 'throttled') {
+            $reset = (int) (TwoFactor::confirmed_for_user((int) $user->ID)->attempts_reset_at ?? 0);
+
+            return $this->too_many_attempts(max(1, $reset - time()));
         }
+        AuditLog::record('two_factor.challenge_failed', 'User', (int) $user->ID, null, null, (int) $user->ID);
 
         return $this->code_error($refusal);
     }

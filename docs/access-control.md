@@ -301,6 +301,7 @@ expiry.
   token of that user. Tokens made on the API tokens screen, browser extension
   and MCP tokens stay; revoke those on their own screens.
 
+The name `flutter-app` is reserved: a token made by hand cannot take it.
 `POST admin/api-tokens` gives tokens to staff only, and not to someone with
 permissions the person making the token does not have.
 

@@ -59,7 +59,7 @@ final class Address_Parser
             $char = $i < $length ? $value[$i] : ',';
 
             if ($i === $length || $char === ',' || $char === ';') {
-                $email = $angles === [] ? self::address($bare) : (count($angles) === 1 && ! str_contains($bare, '@') ? self::address($angles[0]) : '');
+                $email = $angles === [] ? self::address($bare) : (count($angles) === 1 && ! str_contains($bare, '@') ? self::address(self::without_comments($angles[0])) : '');
                 if ($angles !== [] || $email !== '' || $at) {
                     $mailboxes[] = ['email' => $email, 'name' => $angles === [] ? '' : self::clean($name)];
                     $name = $bare = '';
@@ -106,6 +106,28 @@ final class Address_Parser
         }
 
         return $mailboxes;
+    }
+
+    /**
+     * The text in angle brackets with each comment outside quotes read as a
+     * space, so what a comment splits is not joined into another address.
+     */
+    private static function without_comments(string $text): string
+    {
+        $length = strlen($text);
+        $kept = '';
+        for ($i = 0; $i < $length; $i++) {
+            $end = $text[$i] === '"' || $text[$i] === '(' ? self::closing($text, $i, $length) : null;
+            if ($end === null) {
+                $kept .= $text[$i];
+
+                continue;
+            }
+            $kept .= $text[$i] === '(' ? ' ' : substr($text, $i, $end - $i + 1);
+            $i = $end;
+        }
+
+        return $kept;
     }
 
     /** Position of the character that closes the quote, comment or bracket opened at $start. */

@@ -224,7 +224,10 @@ class ApiToken
         return in_array($ability, $abilities, true);
     }
 
-    /** The name of the tokens the password sign-in (auth/login, auth/register) issues. */
+    /**
+     * The name of the tokens the password sign-in (auth/login, auth/register)
+     * issues. Tokens made by hand cannot take it.
+     */
     public const SIGN_IN_NAME = 'flutter-app';
 
     /**

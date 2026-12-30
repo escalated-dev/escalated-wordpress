@@ -192,10 +192,11 @@ class Test_Newsletter_Services extends WP_UnitTestCase
         $click = [\Escalated\Frontend\Newsletter_Public_Routes::class, 'click_target'];
         $encode = static fn (string $url) => rtrim(strtr(base64_encode($url), '+/', '-_'), '=');
 
-        $this->assertSame('https://shop.example/a?x=1&y=2', $click('click-token', $query[0]['u'], $query[0]['s']));
-        $this->assertSame('https://shop.example/b', $click('click-token', $query[1]['u'], $query[1]['s']));
+        $this->assertSame(['u', 'escalated_sig'], array_keys($query[0]), 'a parameter WordPress reads itself');
+        $this->assertSame('https://shop.example/a?x=1&y=2', $click('click-token', $query[0]['u'], $query[0]['escalated_sig']));
+        $this->assertSame('https://shop.example/b', $click('click-token', $query[1]['u'], $query[1]['escalated_sig']));
 
-        foreach (['', $query[1]['s'], 'x'] as $signature) {
+        foreach (['', $query[1]['escalated_sig'], 'x'] as $signature) {
             $this->assertNull($click('click-token', $encode('https://elsewhere.example/'), $signature));
         }
         $this->assertNull($click('no-such-token', $query[1]['u'], ''));
@@ -206,7 +207,7 @@ class Test_Newsletter_Services extends WP_UnitTestCase
 
         // A signed link outlives a change of the text.
         Newsletter::update((int) $newsletter->id, ['body_markdown' => 'Nothing here']);
-        $this->assertSame('https://shop.example/b', $click('click-token', $query[1]['u'], $query[1]['s']));
+        $this->assertSame('https://shop.example/b', $click('click-token', $query[1]['u'], $query[1]['escalated_sig']));
         $this->assertNull($click('click-token', $query[1]['u'], ''));
 
         $page = $renderer->render($delivery, $newsletter, $contact, null, false);

@@ -279,6 +279,29 @@ class Test_Api_Token_Abilities extends WP_UnitTestCase
         $this->assertStringNotContainsString('value="tickets:read"', $html);
     }
 
+    public function test_a_token_made_by_hand_cannot_take_the_sign_in_name(): void
+    {
+        $response = $this->request('POST', 'admin/api-tokens', $this->token(['admin']), ['name' => ApiToken::SIGN_IN_NAME, 'user_id' => $this->agent_id]);
+        $this->assertSame(422, $response->get_status());
+
+        wp_set_current_user($this->agent_id);
+        $_POST = ['escalated_token_action' => 'create', 'name' => ApiToken::SIGN_IN_NAME, '_escalated_nonce' => wp_create_nonce('escalated_token_create')];
+        $stop = static function ($location) {
+            throw new RuntimeException($location);
+        };
+        add_filter('wp_redirect', $stop);
+        try {
+            (new \Escalated\Admin\Admin_Api_Tokens)->handle_actions();
+            $this->fail('the handler did not redirect');
+        } catch (RuntimeException $e) {
+            $this->assertStringContainsString('message=error', $e->getMessage());
+        } finally {
+            $_POST = [];
+            remove_filter('wp_redirect', $stop);
+        }
+        $this->assertNotContains(ApiToken::SIGN_IN_NAME, array_column(ApiToken::for_user($this->agent_id), 'name'));
+    }
+
     public function test_a_token_can_only_be_given_to_staff(): void
     {
         $response = $this->request('POST', 'admin/api-tokens', $this->token(['admin']), ['name' => 'No', 'user_id' => $this->requester_id]);

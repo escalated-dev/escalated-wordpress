@@ -199,7 +199,7 @@ class Api_Token_Controller extends Base_Controller
         $maker = (int) $this->acting_user_id;
 
         return (TicketAccess::is_admin($user_id) && ! TicketAccess::is_admin($maker))
-            || array_diff(AccessEnforcer::permissions($user_id), AccessEnforcer::permissions($maker)) !== [];
+            || array_diff(AccessEnforcer::tool_permissions($user_id), AccessEnforcer::tool_permissions($maker)) !== [];
     }
 
     /**
@@ -218,6 +218,9 @@ class Api_Token_Controller extends Base_Controller
 
         if (empty($name)) {
             return $this->error('escalated_missing_name', __('Token name is required.', 'escalated'), 422);
+        }
+        if ($name === ApiToken::SIGN_IN_NAME) {
+            return $this->error('escalated_reserved_name', __('This name is reserved for app sign-ins. Choose another one.', 'escalated'), 422);
         }
 
         // Validate user exists.
