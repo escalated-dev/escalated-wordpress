@@ -233,17 +233,24 @@ class WebhookDispatcher
             return null;
         }
 
+        $db = \Escalated\Escalated::db();
+        $secret = (string) Setting::get('webhook_secret', '');
+        if ($db->last_error !== '') {
+            return null; // It could not be read: try again later.
+        }
+
         // The last try can have created it without clearing the setting.
+        $events = EventVocabulary::canonical_list(EventVocabulary::WEBHOOK_EVENTS);
         $existing = array_filter(Webhook::active(), static fn ($webhook) => $webhook->url === $url
-            && (string) $webhook->secret === (string) Setting::get('webhook_secret', '')
-            && Webhook::subscribed_events($webhook) === EventVocabulary::canonical_list(EventVocabulary::WEBHOOK_EVENTS));
-        if (\Escalated\Escalated::db()->last_error !== '') {
-            return null; // It could not be looked up: try again later.
+            && (string) $webhook->secret === $secret
+            && array_diff($events, Webhook::subscribed_events($webhook)) === []);
+        if ($db->last_error !== '') {
+            return null;
         }
         $id = $existing !== [] ? (int) reset($existing)->id : Webhook::create([
             'url' => $url,
             'events' => EventVocabulary::WEBHOOK_EVENTS,
-            'secret' => (string) Setting::get('webhook_secret', ''),
+            'secret' => $secret,
             'active' => 1,
         ]);
 

@@ -680,6 +680,15 @@ class Test_Activator extends WP_UnitTestCase
             $this->assertCount(1, Webhook::all());
             $this->assertSame('https://hooks.example.test/a', Setting::get('webhook_url'));
 
+            // Nor when the secret cannot be read. The order of the events does not matter.
+            $break = static fn ($query) => str_contains($query, "'webhook_secret'") ? 'SELECT * FROM missing_table' : $query;
+            add_filter('query', $break);
+            $this->assertNull(WebhookDispatcher::migrate_legacy_setting());
+            remove_filter('query', $break);
+            Webhook::update($first, ['events' => array_reverse(Webhook::subscribed_events(Webhook::find($first)))]);
+            $this->assertSame($first, WebhookDispatcher::migrate_legacy_setting());
+            $this->assertCount(1, Webhook::all());
+
             // One that an admin switched off is not the same.
             Webhook::update($first, ['active' => 0]);
             Setting::set('webhook_url', 'https://hooks.example.test/a');
