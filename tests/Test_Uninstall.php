@@ -15,19 +15,16 @@ class Test_Uninstall extends TestCase
         $this->assertSame([$connection], array_keys($result['queries']));
         $this->assertContains("DROP TABLE IF EXISTS {$prefix}escalated_two_factors", $result['queries'][$connection]);
         $this->assertSame([], array_values(array_filter(self::tables_of_removed_rows(), fn ($table) => ! in_array("DROP TABLE IF EXISTS {$prefix}{$table}", $result['queries'][$connection], true))));
-        $first = array_shift($result['queries'][$connection]);
-        $this->assertStringStartsWith("UPDATE {$prefix}escalated_contacts SET marketing_opt_out_at = ", $first);
-        $this->assertStringContainsString("email = 'bounced@example.test'", $first);
         foreach ($result['queries'][$connection] as $query) {
             $this->assertStringStartsWith("DROP TABLE IF EXISTS {$prefix}escalated_", $query);
         }
     }
 
     /**
-     * @testWith ["failing"]
+     * @testWith ["suppressed"]
      *           ["unreadable"]
      */
-    public function test_the_bounced_addresses_stay_when_their_contacts_cannot_be_opted_out(string $case): void
+    public function test_the_list_of_bounced_addresses_stays(string $case): void
     {
         exec(escapeshellarg(PHP_BINARY).' '.escapeshellarg(__DIR__.'/fixtures/uninstall-options.php').' '.$case, $output, $status);
         $this->assertSame(0, $status);
@@ -45,8 +42,8 @@ class Test_Uninstall extends TestCase
         $tables = array_filter($tables, fn ($table) => preg_match('/^\s*((ticket|tag|department|side_conversation|reply)_id|attachable_id|auditable_id)\s/m', $table[2]) === 1);
         self::assertGreaterThan(10, count($tables));
 
-        // TicketSnoozeService creates the last one.
-        return [...array_map(fn ($table) => 'escalated_'.$table[1], array_values($tables)), 'escalated_ticket_meta'];
+        // TicketSnoozeService and SavedView create the last two.
+        return [...array_map(fn ($table) => 'escalated_'.$table[1], array_values($tables)), 'escalated_ticket_meta', 'escalated_saved_views'];
     }
 
     public static function connections(): array

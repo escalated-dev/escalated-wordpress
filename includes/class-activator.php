@@ -24,15 +24,13 @@ class Activator
     public static function activate(): void
     {
         $incomplete = self::create_schema();
-        self::seed_permissions();
+        $unfilled = self::fill_tables(null, $incomplete);
         self::create_roles();
         self::add_admin_caps();
-        self::insert_default_settings();
         self::seed_newsletter_options();
         self::schedule_cron_events();
-        Services\WebhookDispatcher::migrate_legacy_setting();
 
-        self::record_versions($incomplete);
+        self::record_versions([...$incomplete, ...$unfilled]);
         flush_rewrite_rules();
     }
 
@@ -82,14 +80,12 @@ class Activator
         }
 
         $incomplete = self::create_schema();
-        self::seed_permissions();
+        $unfilled = self::fill_tables(null, $incomplete);
         self::add_admin_caps();
-        self::insert_default_settings();
         self::seed_newsletter_options();
         self::schedule_cron_events();
-        Services\WebhookDispatcher::migrate_legacy_setting();
 
-        self::record_versions($incomplete);
+        self::record_versions([...$incomplete, ...$unfilled]);
     }
 
     /**
@@ -204,12 +200,12 @@ class Activator
     }
 
     /**
-     * Fill the tables that a retry completed: the upgrade could not. The
-     * roles admins edit are WordPress roles, which this leaves alone.
+     * Fill the given tables that are complete, or all with null. The roles
+     * admins edit are WordPress roles, which this leaves alone.
      *
      * @return array the completed tables that could not be filled
      */
-    private static function fill_tables(array $tables, array $incomplete): array
+    private static function fill_tables(?array $tables, array $incomplete): array
     {
         $fill = [
             [['permissions', 'roles', 'role_permissions'], self::seed_permissions(...)],
@@ -218,7 +214,7 @@ class Activator
         ];
         $failed = [];
         foreach ($fill as [$needs, $seed]) {
-            $completed = array_intersect($needs, $tables);
+            $completed = $tables === null ? $needs : array_intersect($needs, $tables);
             if ($completed === [] || array_intersect($needs, $incomplete) !== []) {
                 $failed = [...$failed, ...array_diff($completed, $incomplete)];
 

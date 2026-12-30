@@ -33,6 +33,7 @@ $tables = [
     'escalated_chat_routing_rules',
     'escalated_ticket_meta',
     'escalated_audit_logs',
+    'escalated_saved_views',
     'escalated_ticket_links',
     'escalated_ticket_subjects',
     'escalated_skill_routing_tags',
@@ -54,18 +55,10 @@ $tables = [
     'escalated_departments',
 ];
 
-// Contacts and newsletters stay. The addresses that bounced or complained are
-// only listed in the settings, so mark those contacts as opted out. Keep that
-// list, and no other setting, when it cannot be read or that fails.
-$list = $db->get_var("SELECT option_value FROM {$db->prefix}escalated_settings WHERE option_key = 'newsletter.suppressed_emails'");
-$suppressed = json_decode((string) ($list ?? '[]'), true);
-$done = $db->last_error === '' && is_array($suppressed);
-foreach ($done ? $suppressed : [] as $email) {
-    if ($db->query($db->prepare("UPDATE {$db->prefix}escalated_contacts SET marketing_opt_out_at = NOW() WHERE email = %s AND marketing_opt_out_at IS NULL", $email)) === false) {
-        $done = false;
-    }
-}
-if (! $done) {
+// Contacts and newsletters stay, and so does the list of addresses that bounced
+// or complained. It is a setting: keep that one, also when it cannot be read.
+$suppressed = $db->get_var("SELECT option_value FROM {$db->prefix}escalated_settings WHERE option_key = 'newsletter.suppressed_emails'");
+if ($suppressed !== null || $db->last_error !== '') {
     $tables = array_diff($tables, ['escalated_settings']);
     $db->query("DELETE FROM {$db->prefix}escalated_settings WHERE option_key <> 'newsletter.suppressed_emails'");
 }

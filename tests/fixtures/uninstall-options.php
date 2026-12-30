@@ -2,7 +2,7 @@
 
 // Run the uninstall entry point with an in-memory option store and no database.
 // With the argument "separate", Escalated's tables have their own connection.
-// With "failing", contacts cannot be updated; with "unreadable", the settings
+// With "suppressed", addresses have bounced; with "unreadable", the settings
 // cannot be read.
 define('WP_UNINSTALL_PLUGIN', true);
 
@@ -53,19 +53,12 @@ class wpdb
             return null;
         }
 
-        return str_contains($sql, "{$this->prefix}escalated_settings") ? '["bounced@example.test"]' : null;
-    }
-
-    public function prepare($sql, ...$values)
-    {
-        return vsprintf(str_replace('%s', "'%s'", $sql), $values);
+        return ($GLOBALS['argv'][1] ?? '') === 'suppressed' ? '["bounced@example.test"]' : null;
     }
 
     public function query($sql)
     {
         self::$queries["{$this->user}:{$this->password}@{$this->host}/{$this->name}"][] = $sql;
-
-        return ($GLOBALS['argv'][1] ?? '') === 'failing' && str_starts_with($sql, 'UPDATE') ? false : 1;
     }
 }
 

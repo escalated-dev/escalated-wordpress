@@ -599,6 +599,24 @@ class Test_Activator extends WP_UnitTestCase
         }, 'escalated_');
     }
 
+    public function test_an_upgrade_that_cannot_fill_a_table_has_it_tried_again(): void
+    {
+        $this->on_own_tables(function (wpdb $connection): void {
+            $settings = Escalated::table('settings');
+            $connection->query("DROP TABLE {$settings}");
+            $break = static fn ($query) => str_contains($query, "INSERT INTO `{$settings}`") || str_contains($query, "INSERT INTO {$settings}") ? 'INSERT INTO missing_table VALUES (1)' : $query;
+            add_filter('query', $break);
+            Activator::activate();
+            remove_filter('query', $break);
+            $this->assertContains('settings', get_option('escalated_incomplete_tables'));
+
+            update_option('escalated_two_factor_table_retry_at', time());
+            Activator::maybe_upgrade();
+            $this->assertSame('ESC', $connection->get_var("SELECT option_value FROM {$settings} WHERE option_key = 'ticket_reference_prefix'"));
+            $this->assertSame(Activator::SCHEMA_VERSION, get_option('escalated_schema_version'));
+        });
+    }
+
     /** WordPress's upgrade file sets globals where it is first loaded, which this process did long ago. */
     public function test_creating_tables_leaves_the_global_connection_alone(): void
     {
