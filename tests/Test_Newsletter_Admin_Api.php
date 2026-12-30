@@ -101,11 +101,11 @@ class Test_Newsletter_Admin_Api extends WP_UnitTestCase
         ]);
     }
 
-    private function change(int $id, string $subject): int
+    private function change(int $id, string $subject, string $status = 'draft'): int
     {
         $request = new WP_REST_Request('PUT', '/escalated/v1/admin/newsletters/'.$id);
         $request->set_header('Content-Type', 'application/json');
-        $request->set_body(wp_json_encode(['subject' => $subject, 'from_email' => 'news@example.com', 'target_list_id' => $this->list_id, 'body_markdown' => 'Hello']));
+        $request->set_body(wp_json_encode(['subject' => $subject, 'from_email' => 'news@example.com', 'target_list_id' => $this->list_id, 'body_markdown' => 'Hello', 'status' => $status]));
 
         return $this->server->dispatch($request)->get_status();
     }
@@ -126,6 +126,33 @@ class Test_Newsletter_Admin_Api extends WP_UnitTestCase
         $draft = $this->newsletter('draft');
         $this->assertSame(200, $this->change($draft, 'After'));
         $this->assertSame('After', $this->subject($draft));
+    }
+
+    public function test_sending_now_plans_the_deliveries_without_reading_the_newsletter_again(): void
+    {
+        wp_set_current_user($this->admin_id);
+        $draft = $this->newsletter('draft');
+        $contact = \Escalated\Models\Contact::find_or_create_by_email('now@example.com', 'Now');
+        global $wpdb;
+        $wpdb->insert(\Escalated\Models\Newsletter\NewsletterListMember::table(), [
+            'list_id' => $this->list_id, 'contact_id' => (int) $contact->id, 'added_at' => current_time('mysql'), 'added_by' => 1,
+        ]);
+        $table = \Escalated\Models\Newsletter\Newsletter::table();
+        $saved = false;
+        $fail = static function ($sql) use (&$saved, $table) {
+            $saved = $saved || (preg_match('/^\s*UPDATE/i', $sql) && str_contains($sql, "`{$table}`"));
+
+            return $saved && preg_match('/^\s*SELECT/i', $sql) && str_contains($sql, $table.' WHERE id') ? '' : $sql;
+        };
+        add_filter('query', $fail);
+        try {
+            $this->change($draft, 'Now', 'sending');
+        } finally {
+            remove_filter('query', $fail);
+        }
+
+        $this->assertTrue($saved);
+        $this->assertSame('1', $wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM '.\Escalated\Models\Newsletter\NewsletterDelivery::table().' WHERE newsletter_id = %d', $draft)));
     }
 
     public function test_a_draft_that_cannot_be_saved_is_a_server_error(): void

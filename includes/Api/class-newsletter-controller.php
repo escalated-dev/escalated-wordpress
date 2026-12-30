@@ -122,9 +122,8 @@ class Newsletter_Controller extends Base_Controller
         }
 
         $id = Newsletter::create(array_merge($data, ['created_by' => get_current_user_id()]));
-        $newsletter = Newsletter::find($id);
-        if ($data['status'] === 'sending' && $newsletter) {
-            (new NewsletterPlanner(new \Escalated\Services\Newsletter\ContactSegmentResolver, new \Escalated\Services\Newsletter\BounceSuppressionStore))->plan($newsletter);
+        if ($data['status'] === 'sending' && $id) {
+            $this->plan($id, $data);
         }
 
         return $this->redirect_response(rest_url('escalated/v1/admin/newsletters/'.$id));
@@ -216,13 +215,19 @@ class Newsletter_Controller extends Base_Controller
             return $this->not_editable();
         }
         if ($data['status'] === 'sending') {
-            $updated = Newsletter::find($id);
-            if ($updated) {
-                (new NewsletterPlanner(new \Escalated\Services\Newsletter\ContactSegmentResolver, new \Escalated\Services\Newsletter\BounceSuppressionStore))->plan($updated);
-            }
+            $this->plan($id, $data);
         }
 
         return $this->redirect_response(rest_url('escalated/v1/admin/newsletters/'.$id));
+    }
+
+    /**
+     * Plan the deliveries from the data just saved. Were it read again and
+     * that failed, a newsletter without deliveries would count as sent.
+     */
+    private function plan(int $id, array $data): void
+    {
+        (new NewsletterPlanner(new \Escalated\Services\Newsletter\ContactSegmentResolver, new \Escalated\Services\Newsletter\BounceSuppressionStore))->plan((object) (['id' => $id] + $data));
     }
 
     private function not_editable(): WP_Error
