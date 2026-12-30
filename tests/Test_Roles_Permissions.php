@@ -393,7 +393,7 @@ class Test_Roles_Permissions extends WP_UnitTestCase
         $this->switch_on();
         $token = $this->token_for($this->user_with(['ticket.view', 'ticket.edit']));
 
-        foreach (['closed', 'resolved'] as $status) {
+        foreach (['closed', 'resolved', 'resolved ', '<b>closed</b>'] as $status) {
             $ticket = $this->ticket();
             $this->assertSame(403, $this->call($token, 'POST', 'tickets/'.$ticket->reference.'/status', ['status' => $status])->get_status(), $status);
         }

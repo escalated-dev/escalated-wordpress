@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Security
 
+- `POST tickets/{id}/status` asks for the permission to close tickets also when the status is sent with extra spaces or tags.
 - Changing the email address with `PATCH auth/profile` needs the current password.
 - Registering with `POST auth/register` follows the same two-factor rule when the site's default role is a staff role.
 - Signing in with `POST auth/login` asks staff who use two-factor for an authenticator or recovery code. Staff who must use two-factor but have not set it up are refused until they do.
