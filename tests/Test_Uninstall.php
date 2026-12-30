@@ -24,14 +24,14 @@ class Test_Uninstall extends TestCase
      * @testWith ["suppressed"]
      *           ["unreadable"]
      */
-    public function test_the_list_of_bounced_addresses_stays(string $case): void
+    public function test_the_newsletter_settings_stay(string $case): void
     {
         exec(escapeshellarg(PHP_BINARY).' '.escapeshellarg(__DIR__.'/fixtures/uninstall-options.php').' '.$case, $output, $status);
         $this->assertSame(0, $status);
         $queries = json_decode(implode('', $output), true, flags: JSON_THROW_ON_ERROR)['queries']['wp:secret@localhost/wordpress'];
         $this->assertContains('DROP TABLE IF EXISTS example_escalated_tickets', $queries);
         $this->assertNotContains('DROP TABLE IF EXISTS example_escalated_settings', $queries);
-        $this->assertContains("DELETE FROM example_escalated_settings WHERE option_key <> 'newsletter.suppressed_emails'", $queries);
+        $this->assertContains("DELETE FROM example_escalated_settings WHERE option_key NOT LIKE 'newsletter.%'", $queries);
     }
 
     /** Every table with the id of a ticket, reply, tag, department or side conversation. */

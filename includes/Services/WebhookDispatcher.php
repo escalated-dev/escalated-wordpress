@@ -237,6 +237,9 @@ class WebhookDispatcher
         $existing = array_filter(Webhook::active(), static fn ($webhook) => $webhook->url === $url
             && (string) $webhook->secret === (string) Setting::get('webhook_secret', '')
             && Webhook::subscribed_events($webhook) === EventVocabulary::canonical_list(EventVocabulary::WEBHOOK_EVENTS));
+        if (\Escalated\Escalated::db()->last_error !== '') {
+            return null; // It could not be looked up: try again later.
+        }
         $id = $existing !== [] ? (int) reset($existing)->id : Webhook::create([
             'url' => $url,
             'events' => EventVocabulary::WEBHOOK_EVENTS,

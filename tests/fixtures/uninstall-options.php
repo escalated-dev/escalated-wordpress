@@ -53,7 +53,7 @@ class wpdb
             return null;
         }
 
-        return ($GLOBALS['argv'][1] ?? '') === 'suppressed' ? '["bounced@example.test"]' : null;
+        return ($GLOBALS['argv'][1] ?? '') === 'suppressed' ? 'newsletter.suppressed_emails' : null;
     }
 
     public function query($sql)

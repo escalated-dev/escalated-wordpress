@@ -670,6 +670,16 @@ class Test_Activator extends WP_UnitTestCase
             $this->assertSame($first, WebhookDispatcher::migrate_legacy_setting());
             $this->assertCount(1, Webhook::all());
 
+            // Nothing is created when the lookup fails.
+            Setting::set('webhook_url', 'https://hooks.example.test/a');
+            $table = Webhook::table();
+            $break = static fn ($query) => str_starts_with($query, "SELECT * FROM {$table} WHERE active") ? 'SELECT * FROM missing_table' : $query;
+            add_filter('query', $break);
+            $this->assertNull(WebhookDispatcher::migrate_legacy_setting());
+            remove_filter('query', $break);
+            $this->assertCount(1, Webhook::all());
+            $this->assertSame('https://hooks.example.test/a', Setting::get('webhook_url'));
+
             // One that an admin switched off is not the same.
             Webhook::update($first, ['active' => 0]);
             Setting::set('webhook_url', 'https://hooks.example.test/a');

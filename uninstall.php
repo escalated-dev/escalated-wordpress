@@ -55,12 +55,12 @@ $tables = [
     'escalated_departments',
 ];
 
-// Contacts and newsletters stay, and so does the list of addresses that bounced
-// or complained. It is a setting: keep that one, also when it cannot be read.
-$suppressed = $db->get_var("SELECT option_value FROM {$db->prefix}escalated_settings WHERE option_key = 'newsletter.suppressed_emails'");
-if ($suppressed !== null || $db->last_error !== '') {
+// Contacts and newsletters stay, and so do the newsletter settings, such as the
+// list of addresses that bounced or complained. Also when they cannot be read.
+$kept = $db->get_var("SELECT option_key FROM {$db->prefix}escalated_settings WHERE option_key LIKE 'newsletter.%' LIMIT 1");
+if ($kept !== null || $db->last_error !== '') {
     $tables = array_diff($tables, ['escalated_settings']);
-    $db->query("DELETE FROM {$db->prefix}escalated_settings WHERE option_key <> 'newsletter.suppressed_emails'");
+    $db->query("DELETE FROM {$db->prefix}escalated_settings WHERE option_key NOT LIKE 'newsletter.%'");
 }
 
 foreach ($tables as $table) {
