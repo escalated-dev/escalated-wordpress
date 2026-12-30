@@ -33,7 +33,6 @@ $tables = [
     'escalated_chat_routing_rules',
     'escalated_ticket_meta',
     'escalated_audit_logs',
-    // The addresses not to mail are in the settings, so no list stays without them.
     'escalated_newsletter_deliveries',
     'escalated_newsletters',
     'escalated_newsletter_templates',
@@ -59,6 +58,13 @@ $tables = [
     'escalated_department_agent',
     'escalated_departments',
 ];
+
+// Contacts stay. The addresses that bounced or complained are only listed in
+// the settings, so mark those contacts as opted out.
+$suppressed = json_decode((string) $db->get_var("SELECT option_value FROM {$db->prefix}escalated_settings WHERE option_key = 'newsletter.suppressed_emails'"), true);
+foreach (is_array($suppressed) ? $suppressed : [] as $email) {
+    $db->query($db->prepare("UPDATE {$db->prefix}escalated_contacts SET marketing_opt_out_at = NOW() WHERE email = %s AND marketing_opt_out_at IS NULL", $email));
+}
 
 foreach ($tables as $table) {
     $db->query("DROP TABLE IF EXISTS {$db->prefix}{$table}");

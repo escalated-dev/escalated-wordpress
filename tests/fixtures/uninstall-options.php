@@ -42,6 +42,16 @@ class wpdb
         $this->prefix = $prefix;
     }
 
+    public function get_var($sql)
+    {
+        return str_contains($sql, "{$this->prefix}escalated_settings") ? '["bounced@example.test"]' : null;
+    }
+
+    public function prepare($sql, ...$values)
+    {
+        return vsprintf(str_replace('%s', "'%s'", $sql), $values);
+    }
+
     public function query($sql)
     {
         self::$queries["{$this->user}:{$this->password}@{$this->host}/{$this->name}"][] = $sql;

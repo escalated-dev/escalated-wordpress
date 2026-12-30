@@ -15,6 +15,9 @@ class Test_Uninstall extends TestCase
         $this->assertSame([$connection], array_keys($result['queries']));
         $this->assertContains("DROP TABLE IF EXISTS {$prefix}escalated_two_factors", $result['queries'][$connection]);
         $this->assertSame([], array_values(array_filter(self::tables_of_removed_rows(), fn ($table) => ! in_array("DROP TABLE IF EXISTS {$prefix}{$table}", $result['queries'][$connection], true))));
+        $first = array_shift($result['queries'][$connection]);
+        $this->assertStringStartsWith("UPDATE {$prefix}escalated_contacts SET marketing_opt_out_at = ", $first);
+        $this->assertStringContainsString("email = 'bounced@example.test'", $first);
         foreach ($result['queries'][$connection] as $query) {
             $this->assertStringStartsWith("DROP TABLE IF EXISTS {$prefix}escalated_", $query);
         }

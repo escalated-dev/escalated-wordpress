@@ -187,6 +187,9 @@ class Activator
         if (! is_array($tables)) {
             $tables = self::create_schema(null, true);
             update_option(self::INCOMPLETE_TABLES, $tables, false);
+            if (get_option(self::INCOMPLETE_TABLES) !== $tables) {
+                return;
+            }
         }
         $incomplete = self::create_schema($tables);
         self::record_versions([...$incomplete, ...self::fill_tables($tables, $incomplete)]);

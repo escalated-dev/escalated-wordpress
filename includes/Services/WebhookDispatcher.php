@@ -244,8 +244,8 @@ class WebhookDispatcher
             'active' => 1,
         ]);
 
-        if ($id) {
-            Setting::set('webhook_url', '');
+        // The secret stays with a URL that could not be cleared.
+        if ($id && Setting::set('webhook_url', '')) {
             Setting::set('webhook_secret', '');
         }
 
