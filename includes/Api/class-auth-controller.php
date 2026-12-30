@@ -130,10 +130,9 @@ class Auth_Controller extends Base_Controller
             return $this->error('escalated_missing_credentials', __('Username and password are required.', 'escalated'), 422);
         }
 
-        // Count by the account's own address, so its login name and its email
-        // share one count.
+        // Count by account, so its login name and its email share one count.
         $known = get_user_by('login', $username) ?: get_user_by('email', $username);
-        $account = $known ? $known->user_email : $username;
+        $account = $known ? 'user:'.$known->ID : 'name:'.$username;
         $retry_after = Mobile_Guest_Controller::api_attempt()['retry_after'] ?? MobileLoginLimiter::attempt($account);
         if ($retry_after !== null) {
             return $this->too_many_attempts($retry_after);
@@ -279,6 +278,9 @@ class Auth_Controller extends Base_Controller
         $current = $this->request_token($request);
 
         $plain_token = $user && $current ? ApiToken::rotate($current) : null;
+        if ($plain_token === false) {
+            return $this->error('escalated_token_failed', __('Something went wrong.', 'escalated'), 500);
+        }
 
         if ($plain_token === null) {
             $this->token_failure = 'token';

@@ -301,7 +301,9 @@ expiry.
   token of that user. Tokens made on the API tokens screen, browser extension
   and MCP tokens stay; revoke those on their own screens. Before WordPress
   6.7, code that sets the same password again also ends the
-  `flutter-app` tokens.
+  `flutter-app` tokens. On WordPress 6.0 and 6.1, a plugin that calls
+  `wp_set_password()` itself does not end them; a password reset or a change
+  on the profile screen does.
 
 The name `flutter-app` is reserved: a token made by hand cannot take it.
 `POST admin/api-tokens` gives tokens to staff only, and not to someone with

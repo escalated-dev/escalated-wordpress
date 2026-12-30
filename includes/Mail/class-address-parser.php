@@ -119,9 +119,14 @@ final class Address_Parser
     {
         $length = strlen($text);
         $kept = '';
+        $unclosed = [];
         for ($i = 0; $i < $length; $i++) {
-            $end = $text[$i] === '"' || $text[$i] === '(' ? self::closing($text, $i, $length) : null;
+            $opens = ($text[$i] === '"' || $text[$i] === '(') && ! isset($unclosed[$text[$i]]);
+            $end = $opens ? self::closing($text, $i, $length) : null;
             if ($end === null) {
+                if ($opens) {
+                    $unclosed[$text[$i]] = true;
+                }
                 $kept .= $text[$i];
 
                 continue;
@@ -139,6 +144,7 @@ final class Address_Parser
         $open = $value[$start];
         $depth = 1;
         $quoted = false;
+        $comments = $open === '<';
 
         for ($i = $start + 1; $i < $length; $i++) {
             $char = $value[$i];
@@ -155,6 +161,11 @@ final class Address_Parser
                 }
             } elseif ($char === '"') {
                 $quoted = ! $quoted;
+            } elseif ($char === '(' && $comments && ! $quoted) {
+                // A bracket or quote in a comment closes or opens nothing.
+                $end = self::closing($value, $i, $length);
+                $comments = $end !== null;
+                $i = $end ?? $i;
             } elseif ($char === '>' && ! $quoted) {
                 return $i;
             }

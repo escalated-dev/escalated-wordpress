@@ -29,6 +29,8 @@ All notable changes to this project will be documented in this file.
 - Apps that sign staff in with `POST auth/login` must send `code` or `recovery_code` for accounts with two-factor, and handle a 429 answer.
 - The sign-in limits use the address the web server reports. Behind a proxy, make sure the server passes on the visitor's address.
 - If your identity provider's SAML assertions do not carry `InResponseTo`, let it sign the whole response as well.
+- A token made by hand before this version with the exact name `flutter-app` cannot be told from an app sign-in, so it also ends when its owner's password changes. Make a new one with another name. That name can no longer be used for new tokens.
+- On WordPress 6.0 and 6.1, a password set by another plugin with `wp_set_password()` does not sign the apps out. Update WordPress, or revoke those tokens on the API tokens screen.
 
 ## [1.6.18] - 2026-12-29
 

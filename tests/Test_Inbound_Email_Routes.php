@@ -621,6 +621,8 @@ class Test_Inbound_Email_Routes extends WP_UnitTestCase
             'unclosed quote' => ['Jane "JD <jane@example.com>', 'jane@example.com', 'Jane "JD'],
             'comment in the brackets' => ['Jane <jane@example.com (work)>', 'jane@example.com', 'Jane'],
             'address in a comment in the brackets' => ['Jane <(bob@example.org) jane@example.com>', 'jane@example.com', 'Jane'],
+            'bracket in a comment in the brackets' => ['Jane <jane@example.com (orders > 50)>', 'jane@example.com', 'Jane'],
+            'quote in a comment in the brackets' => ['Jane <jane@example.com (6" pipe)>', 'jane@example.com', 'Jane'],
             'address split by a comment' => ['<jane(x)doe@example.com>', ''],
             'bare address split by a comment' => ['jane(x)doe@example.com', ''],
             'bare address and a comment' => ['jane@example.com (work)', 'jane@example.com', ''],

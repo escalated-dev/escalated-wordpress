@@ -49,15 +49,17 @@ class Newsletter_Dispatch
 
         $planner = new NewsletterPlanner(new ContactSegmentResolver, new BounceSuppressionStore);
         foreach ($rows as $row) {
-            // It may have been edited since it was selected.
+            // It may have been edited since it was selected. Planning uses only
+            // its list, so claim it with that one instead of reading it again:
+            // a claimed newsletter without deliveries would count as sent.
             $claimed = $wpdb->query($wpdb->prepare(
-                "UPDATE {$table} SET status = 'sending' WHERE id = %d AND status = 'scheduled' AND scheduled_at <= %s",
+                "UPDATE {$table} SET status = 'sending' WHERE id = %d AND status = 'scheduled' AND scheduled_at <= %s AND COALESCE(target_list_id, 0) = %d",
                 (int) $row->id,
-                $now
+                $now,
+                (int) $row->target_list_id
             ));
-            $newsletter = $claimed === 1 ? Newsletter::find((int) $row->id) : null;
-            if ($newsletter) {
-                $planner->plan($newsletter);
+            if ($claimed === 1) {
+                $planner->plan($row);
             }
         }
     }

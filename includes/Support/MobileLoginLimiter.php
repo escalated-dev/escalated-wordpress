@@ -35,7 +35,7 @@ final class MobileLoginLimiter
      * Count an attempt. Seconds to wait when it is over a limit, else null.
      * Counted before the password is checked.
      *
-     * @param  string  $account  The account's email, or what was typed when
+     * @param  string  $account  Names the account, or what was typed when
      *                           there is no such account.
      */
     public static function attempt(string $account): ?int

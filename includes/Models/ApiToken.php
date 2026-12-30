@@ -257,9 +257,10 @@ class ApiToken
     /**
      * Replace the token's secret on the same row, so deleting the token by id
      * also ends a refresh made meanwhile. Null when this secret is no longer
-     * valid: the token was deleted or already refreshed.
+     * valid: the token was deleted or already refreshed. False when it could
+     * not be saved and the old secret still works.
      */
-    public static function rotate(object $record): ?string
+    public static function rotate(object $record): string|false|null
     {
         $plain_token = bin2hex(random_bytes(32));
         $rotated = \Escalated\Escalated::db()->update(
@@ -267,6 +268,10 @@ class ApiToken
             ['token' => hash('sha256', $plain_token), 'updated_at' => current_time('mysql')],
             ['id' => $record->id, 'token' => $record->token]
         );
+
+        if ($rotated === false) {
+            return false;
+        }
 
         return $rotated ? $plain_token : null;
     }

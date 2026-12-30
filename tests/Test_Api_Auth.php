@@ -196,6 +196,36 @@ class Test_Api_Auth extends WP_UnitTestCase
         $other->close();
     }
 
+    public function test_accounts_without_an_email_are_limited_separately(): void
+    {
+        foreach (['noemail1', 'noemail2'] as $login) {
+            $this->assertIsInt(wp_insert_user(['user_login' => $login, 'user_pass' => 'secret123']));
+        }
+        for ($i = 0; $i < 5; $i++) {
+            $this->assertSame(401, $this->sign_in('noemail1', 'wrong')->get_status());
+        }
+
+        $this->assertSame(429, $this->sign_in('noemail1', 'secret123')->get_status());
+        $this->assertSame(200, $this->sign_in('noemail2', 'secret123')->get_status());
+    }
+
+    public function test_a_refresh_that_cannot_be_stored_keeps_the_token(): void
+    {
+        $this->user('refresher');
+        $token = $this->sign_in('refresher', 'secret123')->get_data()['token'];
+        $table = ApiToken::table();
+        $fail = static fn ($sql) => preg_match('/^\s*UPDATE/i', $sql) && str_contains($sql, "`{$table}` SET `token`") ? '' : $sql;
+        add_filter('query', $fail);
+        try {
+            $this->assertSame(500, $this->dispatch('POST', 'auth/refresh', [], $token)->get_status());
+        } finally {
+            remove_filter('query', $fail);
+        }
+
+        $this->assertSame(200, $this->dispatch('POST', 'auth/refresh', [], $token)->get_status());
+        $this->assertSame(401, $this->dispatch('POST', 'auth/refresh', [], $token)->get_status());
+    }
+
     public function test_a_sign_in_whose_token_cannot_be_stored_is_an_error(): void
     {
         $this->user('unstored');

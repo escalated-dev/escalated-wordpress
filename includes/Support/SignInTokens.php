@@ -39,6 +39,7 @@ final class SignInTokens
      * does WordPress when it stores the same password with a newer hash at
      * sign-in, which changes nothing here. It passes the old user since 6.7;
      * before that, setting the same password again also signs the apps out.
+     * WordPress 6.0 and 6.1 do not have this hook.
      */
     public static function password_set($password, $user_id, $old = null): void
     {

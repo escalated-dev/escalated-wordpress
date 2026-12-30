@@ -159,6 +159,35 @@ class Test_Newsletter_Services extends WP_UnitTestCase
         $this->assertLessThanOrEqual(1, $calls);
     }
 
+    public function test_a_due_newsletter_is_planned_without_reading_it_again(): void
+    {
+        $contact = Contact::find_or_create_by_email('due@example.com', 'Due');
+        $list_id = NewsletterList::create(['name' => 'Due', 'kind' => 'static', 'filter_json' => null, 'created_by' => 1]);
+        global $wpdb;
+        $wpdb->insert(NewsletterListMember::table(), [
+            'list_id' => $list_id, 'contact_id' => (int) $contact->id, 'added_at' => current_time('mysql'), 'added_by' => 1,
+        ]);
+        $id = (int) Newsletter::create([
+            'subject' => 'Due', 'from_email' => 'sender@example.com', 'target_list_id' => $list_id,
+            'status' => 'scheduled', 'scheduled_at' => '2020-01-01 00:00:00',
+        ]);
+
+        // Reads of the single newsletter fail from the moment it is claimed.
+        $table = Newsletter::table();
+        $fail = static fn ($sql) => preg_match('/^\s*SELECT/i', $sql) && str_contains($sql, $table.' WHERE id') ? '' : $sql;
+        add_filter('query', $fail);
+        try {
+            $plan = new ReflectionMethod(\Escalated\Cron\Newsletter_Dispatch::class, 'plan_due');
+            $plan->setAccessible(true);
+            $plan->invoke(new \Escalated\Cron\Newsletter_Dispatch);
+        } finally {
+            remove_filter('query', $fail);
+        }
+
+        $this->assertSame('sending', Newsletter::find($id)->status);
+        $this->assertSame('1', $wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM '.NewsletterDelivery::table().' WHERE newsletter_id = %d', $id)));
+    }
+
     public function test_a_click_goes_only_to_a_link_of_the_newsletter_it_was_mailed_in(): void
     {
         $contact = Contact::find_or_create_by_email('click@example.com', 'Click');
