@@ -33,6 +33,12 @@ $tables = [
     'escalated_chat_routing_rules',
     'escalated_ticket_meta',
     'escalated_audit_logs',
+    // The addresses not to mail are in the settings, so no list stays without them.
+    'escalated_newsletter_deliveries',
+    'escalated_newsletters',
+    'escalated_newsletter_templates',
+    'escalated_newsletter_list_members',
+    'escalated_newsletter_lists',
     'escalated_ticket_links',
     'escalated_ticket_subjects',
     'escalated_skill_routing_tags',
@@ -97,5 +103,6 @@ delete_option('escalated_version');
 delete_option('escalated_schema_version');
 delete_option('escalated_two_factor_table_retry_at');
 delete_option('escalated_incomplete_tables');
+delete_option('escalated_newsletters_enabled');
 delete_option('escalated_email_inbound_secret');
 delete_option('escalated_imap_offset');

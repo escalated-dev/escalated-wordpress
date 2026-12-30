@@ -269,7 +269,7 @@ class TicketSnoozeService
             KEY meta_key (meta_key)
         ) $charset_collate;";
 
-        dbDelta($sql);
+        Escalated::schema_delta($sql);
 
         return $table;
     }

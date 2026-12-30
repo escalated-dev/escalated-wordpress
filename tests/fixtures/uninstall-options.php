@@ -9,6 +9,7 @@ $options = array_fill_keys([
     'escalated_schema_version',
     'escalated_two_factor_table_retry_at',
     'escalated_incomplete_tables',
+    'escalated_newsletters_enabled',
     'escalated_scheduler_heartbeat',
     'escalated_email_inbound_secret',
     'escalated_imap_offset',

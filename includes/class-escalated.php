@@ -138,7 +138,7 @@ class Escalated
     /** dbDelta uses WordPress's global connection internally. Restore it even on failure. */
     public static function schema_delta(string $sql): array
     {
-        preg_match('/^\s*CREATE TABLE \S*?escalated_(\w+)/', $sql, $match);
+        preg_match('/^\s*CREATE TABLE '.preg_quote(self::table(''), '/').'(\w+)/', $sql, $match);
         $table = $match[1] ?? '';
         if (self::$schema_tables !== null && ! in_array($table, self::$schema_tables, true)) {
             return [];

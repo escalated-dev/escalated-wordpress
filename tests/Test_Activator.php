@@ -9,7 +9,11 @@
 
 use Escalated\Activator;
 use Escalated\Escalated;
+use Escalated\Models\Setting;
 use Escalated\Models\TwoFactor;
+use Escalated\Models\Webhook;
+use Escalated\Services\TicketSnoozeService;
+use Escalated\Services\WebhookDispatcher;
 use Escalated\Support\TwoFactorUnavailable;
 
 class Test_Activator extends WP_UnitTestCase
@@ -390,10 +394,10 @@ class Test_Activator extends WP_UnitTestCase
      * Run a callback with Escalated's tables on their own connection, so that
      * changing them does not commit this test's transaction.
      */
-    private function on_own_tables(callable $run): void
+    private function on_own_tables(callable $run, string $prefix = 'schema_'): void
     {
         $connection = new wpdb(DB_USER, DB_PASSWORD, DB_NAME, DB_HOST);
-        $connection->set_prefix('schema_'.bin2hex(random_bytes(4)).'_');
+        $connection->set_prefix($prefix.bin2hex(random_bytes(4)).'_');
         $connection->suppress_errors(true);
         $property = new ReflectionProperty(Escalated::class, 'db');
         $property->setAccessible(true);
@@ -581,6 +585,55 @@ class Test_Activator extends WP_UnitTestCase
             $this->assertSame($filled, $connection->get_var($count));
             $this->assertSame(Activator::SCHEMA_VERSION, get_option('escalated_schema_version'));
             $this->assertFalse(get_option('escalated_incomplete_tables'));
+        });
+    }
+
+    public function test_a_retry_fills_tables_with_the_plugins_name_in_the_prefix(): void
+    {
+        $this->on_own_tables(function (wpdb $connection): void {
+            $settings = Escalated::table('settings');
+            $connection->query("DROP TABLE {$settings}");
+            update_option('escalated_two_factor_table_retry_at', time());
+            Activator::maybe_upgrade();
+            $this->assertSame('ESC', $connection->get_var("SELECT option_value FROM {$settings} WHERE option_key = 'ticket_reference_prefix'"));
+        }, 'escalated_');
+    }
+
+    public function test_a_retry_that_another_request_moved_on_is_left_to_it(): void
+    {
+        $this->on_own_tables(function (): void {
+            $retry = 'escalated_two_factor_table_retry_at';
+            $next = time() + 50;
+            $described = 0;
+            $other = static function ($query) use ($retry, $next, &$described) {
+                if (str_contains($query, "'two_factor_table_retry_at'") && str_contains($query, Escalated::table('settings'))) {
+                    update_option($retry, $next);
+                }
+                $described += (int) str_starts_with($query, 'DESCRIBE ');
+
+                return $query;
+            };
+            update_option($retry, time());
+            add_filter('query', $other);
+            Activator::maybe_upgrade();
+            remove_filter('query', $other);
+            $this->assertSame(0, $described);
+            $this->assertSame($next, (int) get_option($retry));
+        });
+    }
+
+    public function test_the_legacy_webhook_is_created_once_and_snoozing_uses_the_plugins_connection(): void
+    {
+        $this->on_own_tables(function (wpdb $connection): void {
+            Setting::set('webhook_url', 'https://hooks.example.test/a');
+            $first = WebhookDispatcher::migrate_legacy_setting();
+            Setting::set('webhook_url', 'https://hooks.example.test/a');
+            $this->assertSame($first, WebhookDispatcher::migrate_legacy_setting());
+            $this->assertCount(1, Webhook::all());
+            $this->assertEmpty(Setting::get('webhook_url'));
+
+            (new TicketSnoozeService)->wake_snoozed_tickets();
+            $this->assertNotEmpty($connection->get_col('SHOW COLUMNS FROM '.Escalated::table('ticket_meta')));
         });
     }
 

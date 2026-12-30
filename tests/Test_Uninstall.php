@@ -25,7 +25,7 @@ class Test_Uninstall extends TestCase
     {
         $schema = file_get_contents(dirname(__DIR__).'/includes/class-activator.php');
         preg_match_all('/CREATE TABLE \{\$prefix\}(\w+) \((.*?)\) \$charset_collate/s', $schema, $tables, PREG_SET_ORDER);
-        $tables = array_filter($tables, fn ($table) => preg_match('/^\s*((ticket|tag|department|side_conversation|reply)_id|attachable_id|auditable_id)\s/m', $table[2]) === 1);
+        $tables = array_filter($tables, fn ($table) => preg_match('/^\s*((ticket|tag|department|side_conversation|reply)_id|attachable_id|auditable_id)\s/m', $table[2]) === 1 || str_starts_with($table[1], 'newsletter'));
         self::assertGreaterThan(10, count($tables));
 
         // TicketSnoozeService creates the last one.

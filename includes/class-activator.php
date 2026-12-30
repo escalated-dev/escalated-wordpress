@@ -173,7 +173,8 @@ class Activator
         }
         // The options can be out of date when another request tried it.
         wp_cache_delete('alloptions', 'options');
-        if ($claimed === 0) {
+        $due = wp_load_alloptions()[self::TABLES_RETRY] ?? null;
+        if ($claimed === 0 || $due === null || (int) $due > time()) {
             return;
         }
 
