@@ -630,6 +630,12 @@ class Test_Activator extends WP_UnitTestCase
             Setting::set('webhook_url', 'https://hooks.example.test/a');
             $this->assertSame($first, WebhookDispatcher::migrate_legacy_setting());
             $this->assertCount(1, Webhook::all());
+
+            // One that an admin switched off is not the same.
+            Webhook::update($first, ['active' => 0]);
+            Setting::set('webhook_url', 'https://hooks.example.test/a');
+            $this->assertNotSame($first, WebhookDispatcher::migrate_legacy_setting());
+            $this->assertCount(2, Webhook::all());
             $this->assertEmpty(Setting::get('webhook_url'));
 
             (new TicketSnoozeService)->wake_snoozed_tickets();

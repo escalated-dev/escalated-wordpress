@@ -234,7 +234,9 @@ class WebhookDispatcher
         }
 
         // The last try can have created it without clearing the setting.
-        $existing = array_filter(Webhook::all(), static fn ($webhook) => $webhook->url === $url);
+        $existing = array_filter(Webhook::active(), static fn ($webhook) => $webhook->url === $url
+            && (string) $webhook->secret === (string) Setting::get('webhook_secret', '')
+            && Webhook::subscribed_events($webhook) === EventVocabulary::canonical_list(EventVocabulary::WEBHOOK_EVENTS));
         $id = $existing !== [] ? (int) reset($existing)->id : Webhook::create([
             'url' => $url,
             'events' => EventVocabulary::WEBHOOK_EVENTS,
