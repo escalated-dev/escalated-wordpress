@@ -180,6 +180,19 @@ class ChatSession
     }
 
     /**
+     * Put a session back to waiting only while this agent still has it, as it
+     * may have been ended or transferred since.
+     */
+    public static function release(int $id, int $agent_id): void
+    {
+        \Escalated\Escalated::db()->update(
+            static::table(),
+            ['status' => 'waiting', 'agent_id' => null, 'accepted_at' => null, 'updated_at' => current_time('mysql')],
+            ['id' => $id, 'status' => 'active', 'agent_id' => $agent_id]
+        );
+    }
+
+    /**
      * Get idle sessions (no activity within cutoff).
      */
     public static function get_idle(string $cutoff): array

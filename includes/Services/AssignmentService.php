@@ -30,6 +30,20 @@ class AssignmentService
      */
     public function assign(int $ticket_id, int $agent_id, ?int $causer_id = null): object
     {
+        $old_agent_id = Ticket::find($ticket_id)?->assigned_to;
+        $this->save($ticket_id, $agent_id);
+
+        return $this->announce($ticket_id, $agent_id, $old_agent_id, $causer_id);
+    }
+
+    /**
+     * Save who a ticket is assigned to, and nothing else. False when the
+     * database refuses.
+     *
+     * @throws \InvalidArgumentException as assign()
+     */
+    public function save(int $ticket_id, int $agent_id): bool
+    {
         $ticket = Ticket::find($ticket_id);
         if (! $ticket) {
             throw new \InvalidArgumentException('Ticket not found.');
@@ -38,10 +52,16 @@ class AssignmentService
             throw new \InvalidArgumentException('Agent cannot access this ticket.');
         }
 
-        $old_agent_id = $ticket->assigned_to;
+        return Ticket::update($ticket_id, ['assigned_to' => $agent_id]);
+    }
 
-        Ticket::update($ticket_id, ['assigned_to' => $agent_id]);
-
+    /**
+     * Log a saved assignment and fire escalated_ticket_assigned.
+     *
+     * @param  int|string|null  $old_agent_id  Who had the ticket before.
+     */
+    public function announce(int $ticket_id, int $agent_id, $old_agent_id, ?int $causer_id = null): object
+    {
         $this->log_activity($ticket_id, $causer_id, 'assigned', [
             'old_agent_id' => $old_agent_id,
             'new_agent_id' => $agent_id,

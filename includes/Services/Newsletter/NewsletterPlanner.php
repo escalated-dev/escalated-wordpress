@@ -28,7 +28,9 @@ class NewsletterPlanner
     public function save_and_plan(callable $save): void
     {
         $wpdb = \Escalated\Escalated::db();
-        $wpdb->query('START TRANSACTION');
+        if ($wpdb->query('START TRANSACTION') === false) {
+            throw new \RuntimeException('The newsletter could not be planned.');
+        }
         try {
             $newsletter = $save();
             if ($newsletter) {

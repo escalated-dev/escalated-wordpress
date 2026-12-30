@@ -161,13 +161,19 @@ class ChatSessionService
         }
 
         // Assign the ticket to the agent
+        $ticket_id = (int) $session->ticket_id;
+        $old_agent_id = Ticket::find($ticket_id)?->assigned_to;
         try {
-            $this->assignment_service->assign($session->ticket_id, $agent_id);
+            if (! $this->assignment_service->save($ticket_id, $agent_id)) {
+                throw new \RuntimeException('The ticket could not be assigned.');
+            }
         } catch (\Throwable $e) {
-            ChatSession::update($session_id, ['agent_id' => null, 'status' => 'waiting', 'accepted_at' => null]);
+            ChatSession::release($session_id, $agent_id);
 
             throw $e;
         }
+        // Both are saved now, so a listener that fails does not undo them.
+        $this->assignment_service->announce($ticket_id, $agent_id, $old_agent_id);
 
         $session = ChatSession::find($session_id);
 

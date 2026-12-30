@@ -180,26 +180,19 @@ class NewsletterDispatcher
         ));
     }
 
+    /** One statement, so a failed read cannot pass for "nothing left to mail". */
     private function finalize_completed_newsletters(): void
     {
         $wpdb = \Escalated\Escalated::db();
-        $newsletters = $wpdb->get_results(
-            'SELECT id, sent_at FROM '.Newsletter::table()." WHERE status = 'sending'"
-        ) ?: [];
-        $deliveries = NewsletterDelivery::table();
-        foreach ($newsletters as $n) {
-            $remaining = (int) $wpdb->get_var($wpdb->prepare(
-                "SELECT COUNT(*) FROM {$deliveries}
-                 WHERE newsletter_id = %d AND status IN ('pending','queued')",
-                (int) $n->id
-            ));
-            if ($remaining === 0) {
-                Newsletter::update((int) $n->id, [
-                    'status' => 'sent',
-                    'sent_at' => $n->sent_at ?: current_time('mysql'),
-                ]);
-            }
-        }
+        $now = current_time('mysql');
+        $wpdb->query($wpdb->prepare(
+            'UPDATE '.Newsletter::table()." SET status = 'sent', sent_at = COALESCE(sent_at, %s), updated_at = %s
+             WHERE status = 'sending' AND id NOT IN (
+                 SELECT newsletter_id FROM ".NewsletterDelivery::table()." WHERE status IN ('pending', 'queued')
+             )",
+            $now,
+            $now
+        ));
     }
 
     private function check_auto_pause(): void

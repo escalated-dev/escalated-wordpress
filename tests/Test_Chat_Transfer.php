@@ -311,6 +311,76 @@ class Test_Chat_Transfer extends WP_UnitTestCase
         $this->assertEmpty(Ticket::find((int) $session->ticket_id)->assigned_to);
     }
 
+    public function test_a_failed_claim_does_not_reopen_a_chat_that_ended_meanwhile(): void
+    {
+        $id = (int) $this->active_chat()->id;
+        ChatSession::update($id, ['status' => 'waiting', 'agent_id' => null]);
+
+        $this->accept_while_the_ticket_is_refused($id, static fn () => ChatSession::update($id, ['status' => 'ended']));
+
+        $fresh = ChatSession::find($id);
+        $this->assertSame('ended', $fresh->status);
+        $this->assertSame($this->to_agent, (int) $fresh->agent_id);
+    }
+
+    public function test_an_accepted_chat_and_its_ticket_agree(): void
+    {
+        $session = $this->active_chat();
+        $id = (int) $session->id;
+        ChatSession::update($id, ['status' => 'waiting', 'agent_id' => null]);
+        Ticket::update((int) $session->ticket_id, ['assigned_to' => null]);
+
+        // The ticket is not saved: the chat waits again.
+        $this->accept_while_the_ticket_is_refused($id);
+        $this->assertSame('waiting', ChatSession::find($id)->status);
+        $this->assertEmpty(Ticket::find((int) $session->ticket_id)->assigned_to);
+
+        // It is saved and a listener fails afterwards: both stay.
+        $listener = static function () {
+            throw new \LogicException('listener');
+        };
+        add_action('escalated_ticket_assigned', $listener, 1);
+        try {
+            (new ChatSessionService)->accept($id, $this->to_agent);
+            $this->fail('The listener should have failed.');
+        } catch (\LogicException $e) {
+            $this->assertSame('listener', $e->getMessage());
+        } finally {
+            remove_action('escalated_ticket_assigned', $listener, 1);
+        }
+        $fresh = ChatSession::find($id);
+        $this->assertSame('active', $fresh->status);
+        $this->assertSame($this->to_agent, (int) $fresh->agent_id);
+        $this->assertSame($this->to_agent, (int) Ticket::find((int) $session->ticket_id)->assigned_to);
+    }
+
+    private function accept_while_the_ticket_is_refused(int $session_id, ?callable $meanwhile = null): void
+    {
+        $refused = false;
+        $refuse = static function ($sql) use (&$refused, $meanwhile) {
+            if ($refused || ! str_contains($sql, 'assigned_to') || ! preg_match('/^\s*UPDATE/i', $sql)) {
+                return $sql;
+            }
+            $refused = true;
+            if ($meanwhile) {
+                $meanwhile();
+            }
+
+            return '';
+        };
+        add_filter('query', $refuse);
+        $error = null;
+        try {
+            (new ChatSessionService)->accept($session_id, $this->to_agent);
+        } catch (\RuntimeException $e) {
+            $error = $e;
+        } finally {
+            remove_filter('query', $refuse);
+        }
+        $this->assertTrue($refused);
+        $this->assertNotNull($error);
+    }
+
     public function test_a_database_error_while_accepting_a_chat_is_a_server_error(): void
     {
         $id = (int) $this->active_chat()->id;

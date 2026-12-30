@@ -236,6 +236,50 @@ class Test_Newsletter_Services extends WP_UnitTestCase
         $this->assertSame('pending', NewsletterDelivery::find_by_token('paused-2')->status);
     }
 
+    public function test_a_newsletter_is_not_planned_without_a_transaction(): void
+    {
+        $planner = new NewsletterPlanner(new ContactSegmentResolver, new BounceSuppressionStore);
+        $called = false;
+        $fail = static fn ($sql) => in_array($sql, ['START TRANSACTION', 'SAVEPOINT escalated_test'], true) ? '' : $sql;
+        add_filter('query', $fail, 20);
+        try {
+            $planner->save_and_plan(static function () use (&$called) {
+                $called = true;
+
+                return null;
+            });
+            $this->fail('It should not be planned.');
+        } catch (\RuntimeException $e) {
+            $this->assertFalse($called);
+        } finally {
+            remove_filter('query', $fail, 20);
+        }
+    }
+
+    public function test_a_newsletter_with_mail_left_is_not_counted_as_sent_when_a_count_fails(): void
+    {
+        $contact = Contact::find_or_create_by_email('left@example.com', 'Left');
+        $attrs = ['subject' => 'Hi', 'from_email' => 's@example.com', 'target_list_id' => 1, 'status' => 'sending'];
+        $left = Newsletter::create($attrs);
+        $done = Newsletter::create($attrs);
+        global $wpdb;
+        $wpdb->insert(NewsletterDelivery::table(), [
+            'newsletter_id' => $left, 'contact_id' => (int) $contact->id, 'email_at_send' => 'left@example.com',
+            'status' => 'pending', 'next_attempt_at' => '2099-01-01 00:00:00', 'tracking_token' => 'left', 'created_at' => current_time('mysql'),
+        ]);
+        $fail = static fn ($sql) => str_contains($sql, 'COUNT(*)') ? '' : $sql;
+        add_filter('query', $fail);
+        try {
+            (new NewsletterDispatcher(new NewsletterRenderer))->dispatch_batch();
+        } finally {
+            remove_filter('query', $fail);
+        }
+
+        $this->assertSame('sending', Newsletter::find($left)->status);
+        $this->assertSame('sent', Newsletter::find($done)->status);
+        $this->assertNotEmpty(Newsletter::find($done)->sent_at);
+    }
+
     public function test_a_due_newsletter_is_planned_without_reading_it_again(): void
     {
         $contact = Contact::find_or_create_by_email('due@example.com', 'Due');

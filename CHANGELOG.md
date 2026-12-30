@@ -21,9 +21,11 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - Two agents can no longer accept the same waiting chat.
+- A chat goes back to waiting when its ticket could not be assigned, unless it was ended or transferred in the meantime.
 - A newsletter is saved as sending together with its deliveries. When that fails, it stays a draft or scheduled instead of counting as sent without being mailed.
 - A newsletter that was paused after too many bounces is no longer mailed to the rest of its list.
 - A slow newsletter run no longer lets the next run mail the same people again. Each delivery is taken right before it is mailed.
+- A newsletter counts as sent only when no mail is left to send, also when the database fails during a run.
 - Preview, test and "view in browser" copies of a newsletter link straight to the address, so opening those links is not counted as a click.
 - Escalation rules, automations and workflows no longer assign a ticket to a deleted user or to someone who is not staff. They skip that action and go on.
 
