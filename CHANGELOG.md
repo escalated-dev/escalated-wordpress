@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.6.19] - 2026-12-30
+
 ### Security
 
 - `POST tickets/{id}/status` asks for the permission to close tickets also when the status is sent with extra spaces or tags.

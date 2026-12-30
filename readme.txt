@@ -4,7 +4,7 @@ Tags: helpdesk, support, tickets, customer support, SLA, ticketing system
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 1.6.18
+Stable tag: 1.6.19
 License: MIT
 License URI: https://opensource.org/licenses/MIT
 
@@ -112,6 +112,16 @@ Escalated sends nothing to an AI provider unless an administrator turns on AI as
 6. Customer portal ticket view with reply form.
 
 == Changelog ==
+
+= 1.6.19 =
+* Security: changing the email address in the mobile API needs the current password.
+* Security: mobile sign-in asks staff for their two-factor code and is limited to five tries a minute.
+* Security: tickets and chats go only to staff who can see them, and API tokens only to staff.
+* Security: a SAML sign-in finishes only in the browser that started it.
+* Security: closing a ticket through the API needs the permission for it, however the status is written.
+* Security: links in newsletters are signed.
+* Fixed: two agents can no longer accept the same chat, and overlapping newsletter runs no longer mail the same person twice.
+* Upgrading: mobile apps must send the current password and two-factor codes. See CHANGELOG.md.
 
 = 1.6.18 =
 * Security: the chat widget keeps only known-safe HTML in replies and articles.
