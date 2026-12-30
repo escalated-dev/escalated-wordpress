@@ -145,12 +145,13 @@ class Activator
         $db = Escalated::db();
         $settings = Models\Setting::table();
         $now = current_time('mysql');
+        $next = time() + MINUTE_IN_SECONDS;
         // 0 rows when the stored time is still to come, false when it failed.
         $claimed = $db->query($db->prepare(
             "INSERT INTO {$settings} (option_key, option_value, created_at, updated_at) VALUES (%s, %d, %s, %s)
              ON DUPLICATE KEY UPDATE option_value = IF(CAST(option_value AS UNSIGNED) <= %d, VALUES(option_value), option_value)",
             'two_factor_table_retry_at',
-            time() + MINUTE_IN_SECONDS,
+            $next,
             $now,
             $now,
             time()
@@ -164,14 +165,17 @@ class Activator
         // Set first, so that it is tried again also when this request ends
         // early. The settings table can be the missing one, so a claim that
         // failed goes on: this time limits it too.
-        update_option(self::TABLES_RETRY, time() + MINUTE_IN_SECONDS, true);
+        update_option(self::TABLES_RETRY, $next, true);
+        $filled = [$settings, Escalated::table('permissions'), Escalated::table('roles'), Escalated::table('role_permissions')];
+        $existed = array_filter($filled, static fn ($table) => $db->get_col("SHOW COLUMNS FROM {$table}") !== []);
         self::create_schema();
-        // The upgrade could not fill a table that was missing. Also while
-        // another one still is. The roles admins edit are WordPress roles,
-        // which this leaves alone.
-        self::seed_permissions();
-        self::insert_default_settings();
-        Services\WebhookDispatcher::migrate_legacy_setting();
+        if (! Escalated::$schema_incomplete || count($existed) < count($filled)) {
+            // The upgrade could not fill a table that was missing. The roles
+            // admins edit are WordPress roles, which this leaves alone.
+            self::seed_permissions();
+            self::insert_default_settings();
+            Services\WebhookDispatcher::migrate_legacy_setting();
+        }
         self::record_versions();
     }
 

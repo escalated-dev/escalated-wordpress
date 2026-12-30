@@ -14,9 +14,21 @@ class Test_Uninstall extends TestCase
         $this->assertSame(['host_option'], $result['options']);
         $this->assertSame([$connection], array_keys($result['queries']));
         $this->assertContains("DROP TABLE IF EXISTS {$prefix}escalated_two_factors", $result['queries'][$connection]);
+        $this->assertSame([], array_values(array_filter(self::tables_of_removed_rows(), fn ($table) => ! in_array("DROP TABLE IF EXISTS {$prefix}{$table}", $result['queries'][$connection], true))));
         foreach ($result['queries'][$connection] as $query) {
             $this->assertStringStartsWith("DROP TABLE IF EXISTS {$prefix}escalated_", $query);
         }
+    }
+
+    /** Every table with the id of a ticket, tag, department or side conversation. */
+    private static function tables_of_removed_rows(): array
+    {
+        $schema = file_get_contents(dirname(__DIR__).'/includes/class-activator.php');
+        preg_match_all('/CREATE TABLE \{\$prefix\}(\w+) \((.*?)\) \$charset_collate/s', $schema, $tables, PREG_SET_ORDER);
+        $tables = array_filter($tables, fn ($table) => preg_match('/^\s*(ticket|tag|department|side_conversation)_id\s/m', $table[2]) === 1);
+        self::assertGreaterThan(10, count($tables));
+
+        return array_values(array_map(fn ($table) => 'escalated_'.$table[1], $tables));
     }
 
     public static function connections(): array

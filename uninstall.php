@@ -21,6 +21,18 @@ $tables = [
     'escalated_two_factors',
     'escalated_extension_codes',
     'escalated_settings',
+    // Rows that belong to the tickets, tags and departments below: their ids
+    // start again after a reinstall.
+    'escalated_deferred_workflow_jobs',
+    'escalated_workflow_logs',
+    'escalated_side_conversation_replies',
+    'escalated_side_conversations',
+    'escalated_chat_sessions',
+    'escalated_chat_routing_rules',
+    'escalated_ticket_links',
+    'escalated_ticket_subjects',
+    'escalated_skill_routing_tags',
+    'escalated_skill_routing_departments',
     'escalated_satisfaction_ratings',
     'escalated_ticket_followers',
     'escalated_inbound_emails',
