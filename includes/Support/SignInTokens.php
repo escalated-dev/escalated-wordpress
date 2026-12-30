@@ -33,7 +33,8 @@ final class SignInTokens
     public static function profile_updated($user_id, $old): void
     {
         $user = get_userdata((int) $user_id);
-        if ($user && $user->user_pass !== $old->user_pass) {
+        // When the user cannot be read, the password may have changed.
+        if (! $user || $user->user_pass !== $old->user_pass) {
             self::end((int) $user_id);
         }
     }

@@ -350,6 +350,25 @@ class Test_Api_Auth extends WP_UnitTestCase
         $this->assertNull(ApiToken::find_by_token($token));
     }
 
+    public function test_app_sign_ins_end_when_the_changed_user_cannot_be_read(): void
+    {
+        $id = $this->user('unread');
+        $token = $this->sign_in('unread', 'secret123')->get_data()['token'];
+        $old = get_userdata($id);
+        clean_user_cache($id);
+        global $wpdb;
+        $fail = static fn ($sql) => str_starts_with(ltrim($sql), 'SELECT') && str_contains($sql, $wpdb->users) ? '' : $sql;
+        add_filter('query', $fail);
+        try {
+            SignInTokens::profile_updated($id, $old);
+        } finally {
+            remove_filter('query', $fail);
+            clean_user_cache($id);
+        }
+
+        $this->assertNull(ApiToken::find_by_token($token));
+    }
+
     public function failing_revocations(): array
     {
         return ['lookup' => ['SELECT'], 'deletion' => ['DELETE']];

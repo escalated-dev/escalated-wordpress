@@ -576,6 +576,17 @@ class Test_Inbound_Email_Routes extends WP_UnitTestCase
         }
     }
 
+    public function test_mailgun_message_headers_must_name_the_same_single_sender(): void
+    {
+        $from = ['From', 'Jane <'.self::SENDER.'>'];
+        $other = ['from', 'member@customer.example'];
+        foreach ([[[$from], self::SENDER], [[$from, $other], ''], [[$other], '']] as [$headers, $email]) {
+            $response = $this->mailgun(['message-headers' => wp_json_encode($headers)]);
+            $this->assertSame(200, $response->get_status(), wp_json_encode($response->get_data()));
+            $this->assertSame($email, (string) Ticket::find((int) $response->get_data()['ticket_id'])->guest_email);
+        }
+    }
+
     public function test_two_from_headers_name_no_sender(): void
     {
         $response = $this->ses(self::SENDER."\r\nFROM: member@customer.example");

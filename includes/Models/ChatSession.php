@@ -154,6 +154,8 @@ class ChatSession
     /**
      * Give a session to an agent only if it is still waiting. True when this
      * call took it, so two agents cannot accept the same chat.
+     *
+     * @throws \RuntimeException when the database refuses
      */
     public static function accept_if_waiting(int $id, int $agent_id): bool
     {
@@ -161,7 +163,7 @@ class ChatSession
         $table = static::table();
         $now = current_time('mysql');
 
-        return (int) $wpdb->query(
+        $taken = $wpdb->query(
             $wpdb->prepare(
                 "UPDATE {$table} SET status = 'active', agent_id = %d, accepted_at = %s, updated_at = %s WHERE id = %d AND status = 'waiting'",
                 $agent_id,
@@ -169,7 +171,12 @@ class ChatSession
                 $now,
                 $id
             )
-        ) === 1;
+        );
+        if ($taken === false) {
+            throw new \RuntimeException('The chat session could not be saved.');
+        }
+
+        return $taken === 1;
     }
 
     /**

@@ -45,8 +45,6 @@ class Mailgun_Adapter
      */
     public function parse_request(\WP_REST_Request $request): Inbound_Message
     {
-        $sender = Address_Parser::sender((string) ($request->get_param('from') ?? ''));
-
         $recipient = $request->get_param('recipient') ?? '';
         $subject = $request->get_param('subject') ?? '';
         $body_text = $request->get_param('body-plain');
@@ -71,6 +69,15 @@ class Mailgun_Adapter
                     }
                 }
             }
+        }
+
+        // `from` holds one header. When the message had several, or one that
+        // names someone else, nobody is taken for the sender.
+        $from = (string) ($request->get_param('from') ?? '');
+        $sender = Address_Parser::sender($from);
+        $received = array_values(array_filter($ordered_headers, static fn ($header) => strcasecmp(trim($header[0]), 'From') === 0));
+        if ($received !== [] && (count($received) > 1 || strcasecmp(Address_Parser::sender($received[0][1])['email'], $sender['email']) !== 0)) {
+            $sender = Address_Parser::unknown($from);
         }
 
         // Sender authentication from the first Authentication-Results

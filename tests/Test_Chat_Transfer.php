@@ -260,6 +260,25 @@ class Test_Chat_Transfer extends WP_UnitTestCase
         $this->assertSame($department, (int) $fresh->department_id);
     }
 
+    public function test_a_claim_the_database_refuses_is_an_error(): void
+    {
+        $department = $this->department();
+        $routed = $this->factory->user->create(['role' => 'escalated_agent']);
+        $session = $this->active_chat();
+        ChatRoutingRule::create(['name' => 'Billing', 'department_id' => $department, 'agent_id' => $routed, 'priority' => 10, 'is_active' => 1]);
+        $this->settle();
+        $fail = static fn ($sql) => str_contains($sql, 'chat_sessions') && str_contains($sql, "AND status = 'waiting'") && preg_match('/^\s*UPDATE/i', $sql) ? '' : $sql;
+        add_filter('query', $fail);
+        try {
+            $response = $this->transfer((int) $session->id, ['department_id' => $department]);
+        } finally {
+            remove_filter('query', $fail);
+        }
+
+        $this->assertSame(500, $response->get_status());
+        $this->assertSame('waiting', ChatSession::find((int) $session->id)->status);
+    }
+
     public function test_an_agent_who_cannot_access_the_ticket_is_refused(): void
     {
         $department = $this->department();
