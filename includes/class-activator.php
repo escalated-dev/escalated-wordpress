@@ -166,13 +166,12 @@ class Activator
         // failed goes on: this time limits it too.
         update_option(self::TABLES_RETRY, time() + MINUTE_IN_SECONDS, true);
         self::create_schema();
-        if (! Escalated::$schema_incomplete) {
-            // The upgrade could not fill a table that was missing. The roles
-            // admins edit are WordPress roles, which this leaves alone.
-            self::seed_permissions();
-            self::insert_default_settings();
-            Services\WebhookDispatcher::migrate_legacy_setting();
-        }
+        // The upgrade could not fill a table that was missing. Also while
+        // another one still is. The roles admins edit are WordPress roles,
+        // which this leaves alone.
+        self::seed_permissions();
+        self::insert_default_settings();
+        Services\WebhookDispatcher::migrate_legacy_setting();
         self::record_versions();
     }
 

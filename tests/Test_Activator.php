@@ -530,6 +530,25 @@ class Test_Activator extends WP_UnitTestCase
         });
     }
 
+    public function test_a_recreated_table_is_filled_while_another_change_still_fails(): void
+    {
+        $this->on_own_tables(function (wpdb $connection): void {
+            $settings = Escalated::table('settings');
+            $count = "SELECT COUNT(*) FROM {$settings} WHERE option_key <> 'two_factor_table_retry_at'";
+            $filled = $connection->get_var($count);
+            $connection->query("DROP TABLE {$settings}");
+            $connection->query('ALTER TABLE '.Escalated::table('macros').' DROP COLUMN description');
+            $broken = static fn ($query) => str_contains($query, 'ADD COLUMN') ? 'NOT A QUERY' : $query;
+            add_filter('query', $broken);
+            update_option('escalated_two_factor_table_retry_at', time());
+            Activator::maybe_upgrade();
+            remove_filter('query', $broken);
+            $this->assertNotFalse(get_option('escalated_two_factor_table_retry_at'));
+            $this->assertFalse(get_option('escalated_schema_version'));
+            $this->assertSame($filled, $connection->get_var($count));
+        });
+    }
+
     /**
      * A lost two-factor table is noticed when it is used, and created by the
      * next request.

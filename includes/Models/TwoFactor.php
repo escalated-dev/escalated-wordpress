@@ -179,6 +179,10 @@ class TwoFactor
         $wpdb = \Escalated\Escalated::db();
         $table = static::table();
         $now = current_time('mysql');
+        $encrypted = static::encrypt($secret);
+        if ($encrypted === '') {
+            return false;
+        }
 
         return (int) $wpdb->query($wpdb->prepare(
             "INSERT INTO `{$table}` (user_id, secret, recovery_codes, created_at, updated_at) VALUES (%d, %s, %s, %s, %s)
@@ -186,7 +190,7 @@ class TwoFactor
                  recovery_codes = IF(confirmed_at IS NULL, VALUES(recovery_codes), recovery_codes),
                  updated_at = IF(confirmed_at IS NULL, VALUES(updated_at), updated_at)",
             $user_id,
-            static::encrypt($secret),
+            $encrypted,
             static::encode_recovery_codes($codes),
             $now,
             $now
