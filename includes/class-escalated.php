@@ -126,22 +126,34 @@ class Escalated
         self::$db = null;
     }
 
-    /** Whether schema_delta() left out a table or column since this was last set to false. */
-    public static bool $schema_incomplete = false;
+    /** The tables, without prefix, that schema_delta() found incomplete since this was last emptied. */
+    public static array $incomplete_tables = [];
+
+    /** The only tables schema_delta() works on, or null for all. */
+    public static ?array $schema_tables = null;
+
+    /** Whether schema_delta() only looks for incomplete tables. */
+    public static bool $schema_check = false;
 
     /** dbDelta uses WordPress's global connection internally. Restore it even on failure. */
     public static function schema_delta(string $sql): array
     {
+        preg_match('/^\s*CREATE TABLE \S*?escalated_(\w+)/', $sql, $match);
+        $table = $match[1] ?? '';
+        if (self::$schema_tables !== null && ! in_array($table, self::$schema_tables, true)) {
+            return [];
+        }
+
         global $wpdb;
         $original = $wpdb;
         $wpdb = self::db();
         try {
-            return Services\TicketAccess::without_restriction(static function () use ($sql): array {
+            return Services\TicketAccess::without_restriction(static function () use ($sql, $table): array {
                 $added = '/^(Created table|Added column) /';
-                $changes = dbDelta($sql);
+                $changes = dbDelta($sql, ! self::$schema_check);
                 // It lists what it tried, also when that failed: see what is still to do.
-                if (preg_grep($added, $changes) && preg_grep($added, dbDelta($sql, false))) {
-                    self::$schema_incomplete = true;
+                if (preg_grep($added, $changes) && (self::$schema_check || preg_grep($added, dbDelta($sql, false)))) {
+                    self::$incomplete_tables[] = $table;
                 }
 
                 return $changes;

@@ -9,7 +9,8 @@ class Activator
     /** Option: when to try the tables again, only while one of them is incomplete. */
     private const TABLES_RETRY = 'escalated_two_factor_table_retry_at';
 
-    private const FILLED_COLUMNS = 'escalated_filled_columns';
+    /** Option: the tables still to be completed, or to be filled. */
+    private const INCOMPLETE_TABLES = 'escalated_incomplete_tables';
 
     /**
      * Run on plugin activation.
@@ -19,7 +20,7 @@ class Activator
      */
     public static function activate(): void
     {
-        self::create_schema();
+        $incomplete = self::create_schema();
         self::seed_permissions();
         self::create_roles();
         self::add_admin_caps();
@@ -28,7 +29,7 @@ class Activator
         self::schedule_cron_events();
         Services\WebhookDispatcher::migrate_legacy_setting();
 
-        self::record_versions();
+        self::record_versions($incomplete);
         flush_rewrite_rules();
     }
 
@@ -74,7 +75,7 @@ class Activator
             return;
         }
 
-        self::create_schema();
+        $incomplete = self::create_schema();
         self::seed_permissions();
         self::add_admin_caps();
         self::insert_default_settings();
@@ -82,28 +83,29 @@ class Activator
         self::schedule_cron_events();
         Services\WebhookDispatcher::migrate_legacy_setting();
 
-        self::record_versions();
+        self::record_versions($incomplete);
     }
 
     /**
-     * Record the installed versions. The schema version waits until every
-     * table and column is there; the plugin version then says that the rest
+     * Record the installed versions. The schema version waits until no table
+     * is to be completed or filled; the plugin version then says that the rest
      * of the upgrade is done, unless the retry could not be stored: only
      * another upgrade would complete the tables then.
      */
-    private static function record_versions(): void
+    private static function record_versions(array $incomplete): void
     {
         // Read what is stored: update_option() is also false for no change.
         wp_cache_delete('alloptions', 'options');
-        if (! Escalated::$schema_incomplete) {
+        if ($incomplete === []) {
             update_option('escalated_version', ESCALATED_VERSION);
             update_option('escalated_schema_version', self::SCHEMA_VERSION);
             delete_option(self::TABLES_RETRY);
-            delete_option(self::FILLED_COLUMNS);
+            delete_option(self::INCOMPLETE_TABLES);
 
             return;
         }
 
+        update_option(self::INCOMPLETE_TABLES, $incomplete, false);
         update_option(self::TABLES_RETRY, time() + MINUTE_IN_SECONDS, true);
         delete_option('escalated_schema_version');
         if (isset(wp_load_alloptions()[self::TABLES_RETRY])) {
@@ -122,11 +124,15 @@ class Activator
     }
 
     /**
-     * Have the next request try the tables again: one of them turned out to
-     * be missing or incomplete although the schema version is current.
+     * Have the two-factor table tried again: it turned out to be missing or
+     * incomplete although the schema version is current.
      */
     public static function recheck_tables(): void
     {
+        $incomplete = get_option(self::INCOMPLETE_TABLES);
+        if (is_array($incomplete) && ! in_array('two_factors', $incomplete, true)) {
+            update_option(self::INCOMPLETE_TABLES, [...$incomplete, 'two_factors'], false);
+        }
         if (! isset(wp_load_alloptions()[self::TABLES_RETRY])) {
             update_option(self::TABLES_RETRY, time(), true);
             delete_option('escalated_schema_version');
@@ -174,32 +180,69 @@ class Activator
         // Set first, so that it is tried again also when this request ends
         // early.
         update_option(self::TABLES_RETRY, $next, true);
-        $columns = static fn (): string => md5((string) wp_json_encode(array_map(
-            static fn ($table) => $db->get_col('SHOW COLUMNS FROM '.Escalated::table($table)),
-            ['settings', 'permissions', 'roles', 'role_permissions', 'webhooks']
-        )));
-        // Stored, because a request can end between creating and filling a
-        // table. An earlier one stays.
-        add_option(self::FILLED_COLUMNS, $columns(), '', false);
-        self::create_schema();
-        if ($columns() !== get_option(self::FILLED_COLUMNS)) {
-            // The upgrade could not fill a table that was missing or lacked
-            // a column. The roles admins edit are WordPress roles, which
-            // this leaves alone.
-            self::seed_permissions();
-            self::insert_default_settings();
-            Services\WebhookDispatcher::migrate_legacy_setting();
-            update_option(self::FILLED_COLUMNS, $columns(), false);
+        // Stored before any change, because a request can end between
+        // creating and filling a table.
+        $tables = get_option(self::INCOMPLETE_TABLES);
+        if (! is_array($tables)) {
+            $tables = self::create_schema(null, true);
+            update_option(self::INCOMPLETE_TABLES, $tables, false);
         }
-        self::record_versions();
+        $incomplete = self::create_schema($tables);
+        self::record_versions([...$incomplete, ...self::fill_tables($tables, $incomplete)]);
     }
 
-    /** Create or complete all tables; Escalated::$schema_incomplete tells whether that worked. */
-    private static function create_schema(): void
+    /**
+     * Fill the tables that a retry completed: the upgrade could not. The
+     * roles admins edit are WordPress roles, which this leaves alone.
+     *
+     * @return array the completed tables that could not be filled
+     */
+    private static function fill_tables(array $tables, array $incomplete): array
     {
-        Escalated::$schema_incomplete = false;
-        self::create_tables();
-        self::create_newsletter_tables();
+        $fill = [
+            [['permissions', 'roles', 'role_permissions'], self::seed_permissions(...)],
+            [['settings'], self::insert_default_settings(...)],
+            [['settings', 'webhooks'], Services\WebhookDispatcher::migrate_legacy_setting(...)],
+        ];
+        $failed = [];
+        foreach ($fill as [$needs, $seed]) {
+            $completed = array_intersect($needs, $tables);
+            if ($completed === [] || array_intersect($needs, $incomplete) !== []) {
+                $failed = [...$failed, ...array_diff($completed, $incomplete)];
+
+                continue;
+            }
+            // wpdb lists all its errors there, also suppressed ones.
+            $errors = count($GLOBALS['EZSQL_ERROR'] ?? []);
+            $seed();
+            if (count($GLOBALS['EZSQL_ERROR'] ?? []) > $errors) {
+                $failed = [...$failed, ...$completed];
+            }
+        }
+
+        return array_values(array_unique($failed));
+    }
+
+    /**
+     * Create or complete all tables, or only the given ones.
+     *
+     * @param  bool  $check  only look, without changing anything
+     * @return array the incomplete tables
+     */
+    private static function create_schema(?array $only = null, bool $check = false): array
+    {
+        Escalated::$incomplete_tables = [];
+        Escalated::$schema_tables = $only;
+        Escalated::$schema_check = $check;
+        try {
+            self::create_tables();
+            self::create_newsletter_tables();
+        } finally {
+            Escalated::$schema_tables = null;
+            Escalated::$schema_check = false;
+        }
+
+        return Escalated::$incomplete_tables;
     }
 
     /**

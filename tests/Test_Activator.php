@@ -580,7 +580,43 @@ class Test_Activator extends WP_UnitTestCase
             Activator::maybe_upgrade();
             $this->assertSame($filled, $connection->get_var($count));
             $this->assertSame(Activator::SCHEMA_VERSION, get_option('escalated_schema_version'));
-            $this->assertFalse(get_option('escalated_filled_columns'));
+            $this->assertFalse(get_option('escalated_incomplete_tables'));
+        });
+    }
+
+    public function test_a_retry_only_works_on_incomplete_tables_and_repeats_a_failed_fill(): void
+    {
+        $this->on_own_tables(function (wpdb $connection): void {
+            $settings = Escalated::table('settings');
+            $count = "SELECT COUNT(*) FROM {$settings} WHERE option_key <> 'two_factor_table_retry_at'";
+            $filled = $connection->get_var($count);
+            $connection->query("DROP TABLE {$settings}");
+            $described = [];
+            $broken = static function ($query) use ($settings, &$described) {
+                if (preg_match('/^DESCRIBE \S*escalated_(\w+)/', $query, $match)) {
+                    $described[] = $match[1];
+                }
+
+                return preg_match("/^\s*INSERT .*{$settings}.*ticket_reference_prefix/s", $query) ? 'NOT A QUERY' : $query;
+            };
+            add_filter('query', $broken);
+            update_option('escalated_two_factor_table_retry_at', time());
+            Activator::maybe_upgrade();
+            $this->assertSame(['settings'], get_option('escalated_incomplete_tables'));
+            $this->assertFalse(get_option('escalated_schema_version'));
+
+            $described = [];
+            update_option('escalated_two_factor_table_retry_at', time());
+            $connection->query("DELETE FROM {$settings} WHERE option_key = 'two_factor_table_retry_at'");
+            Activator::maybe_upgrade();
+            $this->assertSame(['settings'], array_values(array_unique($described)));
+            remove_filter('query', $broken);
+
+            update_option('escalated_two_factor_table_retry_at', time());
+            $connection->query("DELETE FROM {$settings} WHERE option_key = 'two_factor_table_retry_at'");
+            Activator::maybe_upgrade();
+            $this->assertSame($filled, $connection->get_var($count));
+            $this->assertSame(Activator::SCHEMA_VERSION, get_option('escalated_schema_version'));
         });
     }
 
