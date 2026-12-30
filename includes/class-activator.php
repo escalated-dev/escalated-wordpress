@@ -70,7 +70,7 @@ class Activator
         // One that waits for an earlier schema makes way for the whole upgrade.
         $schema = get_option('escalated_schema_version');
         if (get_option('escalated_version') === ESCALATED_VERSION && isset(wp_load_alloptions()[self::TABLES_RETRY])
-            && in_array($schema, [false, self::SCHEMA_VERSION, self::SCHEMA_VERSION.self::INCOMPLETE], true)) {
+            && in_array($schema, [self::SCHEMA_VERSION, self::SCHEMA_VERSION.self::INCOMPLETE], true)) {
             self::retry_tables();
 
             return;
