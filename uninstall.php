@@ -33,11 +33,6 @@ $tables = [
     'escalated_chat_routing_rules',
     'escalated_ticket_meta',
     'escalated_audit_logs',
-    'escalated_newsletter_deliveries',
-    'escalated_newsletters',
-    'escalated_newsletter_templates',
-    'escalated_newsletter_list_members',
-    'escalated_newsletter_lists',
     'escalated_ticket_links',
     'escalated_ticket_subjects',
     'escalated_skill_routing_tags',
@@ -59,11 +54,14 @@ $tables = [
     'escalated_departments',
 ];
 
-// Contacts stay. The addresses that bounced or complained are only listed in
-// the settings, so mark those contacts as opted out.
+// Contacts and newsletters stay. The addresses that bounced or complained are
+// only listed in the settings, so mark those contacts as opted out. Keep the
+// settings when that fails.
 $suppressed = json_decode((string) $db->get_var("SELECT option_value FROM {$db->prefix}escalated_settings WHERE option_key = 'newsletter.suppressed_emails'"), true);
 foreach (is_array($suppressed) ? $suppressed : [] as $email) {
-    $db->query($db->prepare("UPDATE {$db->prefix}escalated_contacts SET marketing_opt_out_at = NOW() WHERE email = %s AND marketing_opt_out_at IS NULL", $email));
+    if ($db->query($db->prepare("UPDATE {$db->prefix}escalated_contacts SET marketing_opt_out_at = NOW() WHERE email = %s AND marketing_opt_out_at IS NULL", $email)) === false) {
+        $tables = array_diff($tables, ['escalated_settings']);
+    }
 }
 
 foreach ($tables as $table) {
@@ -109,6 +107,5 @@ delete_option('escalated_version');
 delete_option('escalated_schema_version');
 delete_option('escalated_two_factor_table_retry_at');
 delete_option('escalated_incomplete_tables');
-delete_option('escalated_newsletters_enabled');
 delete_option('escalated_email_inbound_secret');
 delete_option('escalated_imap_offset');

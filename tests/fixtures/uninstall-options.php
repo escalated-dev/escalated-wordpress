@@ -2,6 +2,7 @@
 
 // Run the uninstall entry point with an in-memory option store and no database.
 // With the argument "separate", Escalated's tables have their own connection.
+// With "failing", contacts cannot be updated.
 define('WP_UNINSTALL_PLUGIN', true);
 
 $options = array_fill_keys([
@@ -9,7 +10,6 @@ $options = array_fill_keys([
     'escalated_schema_version',
     'escalated_two_factor_table_retry_at',
     'escalated_incomplete_tables',
-    'escalated_newsletters_enabled',
     'escalated_scheduler_heartbeat',
     'escalated_email_inbound_secret',
     'escalated_imap_offset',
@@ -55,6 +55,8 @@ class wpdb
     public function query($sql)
     {
         self::$queries["{$this->user}:{$this->password}@{$this->host}/{$this->name}"][] = $sql;
+
+        return ($GLOBALS['argv'][1] ?? '') === 'failing' && str_starts_with($sql, 'UPDATE') ? false : 1;
     }
 }
 

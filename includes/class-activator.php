@@ -108,7 +108,7 @@ class Activator
         update_option(self::INCOMPLETE_TABLES, $incomplete, false);
         update_option(self::TABLES_RETRY, time() + MINUTE_IN_SECONDS, true);
         delete_option('escalated_schema_version');
-        if (isset(wp_load_alloptions()[self::TABLES_RETRY])) {
+        if (isset(wp_load_alloptions()[self::TABLES_RETRY]) && get_option(self::INCOMPLETE_TABLES) === $incomplete) {
             update_option('escalated_version', ESCALATED_VERSION);
         }
     }
