@@ -53,12 +53,14 @@ class NewsletterDispatcher
     {
         $wpdb = \Escalated\Escalated::db();
         $table = NewsletterDelivery::table();
+        $newsletters = Newsletter::table();
         $now = current_time('mysql');
 
         $wpdb->query('START TRANSACTION');
         $ids = $wpdb->get_col($wpdb->prepare(
             "SELECT id FROM {$table}
              WHERE status = 'pending'
+               AND newsletter_id IN (SELECT id FROM {$newsletters} WHERE status = 'sending')
                AND (next_attempt_at IS NULL OR next_attempt_at <= %s)
              ORDER BY id ASC
              LIMIT %d

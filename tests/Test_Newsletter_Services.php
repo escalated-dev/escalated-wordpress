@@ -159,6 +159,33 @@ class Test_Newsletter_Services extends WP_UnitTestCase
         $this->assertLessThanOrEqual(1, $calls);
     }
 
+    public function test_only_newsletters_that_are_sending_are_mailed(): void
+    {
+        $mailed = [];
+        add_filter('pre_wp_mail', static function ($sent, $mail) use (&$mailed) {
+            $mailed[] = $mail['to'];
+
+            return true;
+        }, 10, 2);
+        global $wpdb;
+        $contact = Contact::find_or_create_by_email('pause@example.com', 'Pause');
+        foreach (['paused', 'sending'] as $status) {
+            $wpdb->insert(NewsletterDelivery::table(), [
+                'newsletter_id' => Newsletter::create(['subject' => 'Hi', 'from_email' => 's@example.com', 'target_list_id' => 1, 'body_markdown' => 'Hi', 'status' => $status]),
+                'contact_id' => (int) $contact->id,
+                'email_at_send' => $status.'@example.com',
+                'status' => 'pending',
+                'tracking_token' => 'token-'.$status,
+                'created_at' => current_time('mysql'),
+            ]);
+        }
+
+        (new NewsletterDispatcher(new NewsletterRenderer))->dispatch_batch();
+
+        $this->assertSame(['sending@example.com'], $mailed);
+        $this->assertSame('pending', NewsletterDelivery::find_by_token('token-paused')->status);
+    }
+
     public function test_a_due_newsletter_is_planned_without_reading_it_again(): void
     {
         $contact = Contact::find_or_create_by_email('due@example.com', 'Due');
