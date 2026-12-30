@@ -194,13 +194,12 @@ class SsoService
     }
 
     /**
-     * The IdP sign-in URL for a new AuthnRequest.
-     *
-     * @throws SsoException
+     * Where to send a browser to sign in with SAML: the login endpoint, which
+     * sets the cookie the sign-in needs to finish and goes on to the IdP.
      */
     public function samlLoginUrl(): string
     {
-        return $this->samlLogin()['url'];
+        return self::url('login');
     }
 
     /**

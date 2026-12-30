@@ -324,6 +324,7 @@ class Auth_Controller extends Base_Controller
     {
         try {
             $refusal = TwoFactorGate::sign_in_refusal((int) $user->ID, $input);
+            $reset = $refusal === 'throttled' ? (int) (TwoFactor::confirmed_for_user((int) $user->ID)->attempts_reset_at ?? 0) : 0;
         } catch (TwoFactorUnavailable) {
             return $this->error('escalated_two_factor_failed', __('Something went wrong.', 'escalated'), 500);
         }
@@ -336,8 +337,6 @@ class Auth_Controller extends Base_Controller
                 : __('Set up two-factor authentication to continue.', 'escalated'), ['status' => 403, 'two_factor_required' => true]);
         }
         if ($refusal === 'throttled') {
-            $reset = (int) (TwoFactor::confirmed_for_user((int) $user->ID)->attempts_reset_at ?? 0);
-
             return $this->too_many_attempts(max(1, $reset - time()));
         }
         AuditLog::record('two_factor.challenge_failed', 'User', (int) $user->ID, null, null, (int) $user->ID);

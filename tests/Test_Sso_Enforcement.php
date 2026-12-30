@@ -248,6 +248,13 @@ class Test_Sso_Enforcement extends WP_UnitTestCase
         $this->assert_refused($this->acs($idp->response($acs, $aud, ['in_response_to' => $id])), 'the same request ID again');
     }
 
+    public function test_the_saml_login_url_helper_goes_through_the_login_endpoint(): void
+    {
+        $this->saml_on(new Escalated_Test_SamlIdp);
+
+        $this->assertSame(SsoService::url('login'), (new SsoService)->samlLoginUrl());
+    }
+
     public function test_saml_finishes_only_in_the_browser_that_started_it_and_once(): void
     {
         $idp = new Escalated_Test_SamlIdp;

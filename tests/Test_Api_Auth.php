@@ -259,6 +259,22 @@ class Test_Api_Auth extends WP_UnitTestCase
         $this->assertGreaterThan(0, $retry_after);
         $this->assertLessThanOrEqual(60, $retry_after);
         $this->assertSame((string) $retry_after, $response->get_headers()['Retry-After']);
+
+        // The database fails when the time to wait is looked up.
+        global $wpdb;
+        $reads = 0;
+        $fail = static function ($sql) use (&$reads) {
+            return str_contains($sql, TwoFactor::table()) && str_contains($sql, 'confirmed_at IS NOT NULL') && ++$reads === 2 ? 'SELECT broken FROM' : $sql;
+        };
+        $suppress = $wpdb->suppress_errors(true);
+        add_filter('query', $fail);
+        try {
+            $this->assertSame(500, $this->sign_in('codes', 'secret123', ['code' => '000000'])->get_status());
+            $this->assertSame(2, $reads);
+        } finally {
+            remove_filter('query', $fail);
+            $wpdb->suppress_errors($suppress);
+        }
     }
 
     public function test_a_staff_sign_in_needs_the_second_factor(): void
@@ -299,6 +315,9 @@ class Test_Api_Auth extends WP_UnitTestCase
     /** @dataProvider password_changes */
     public function test_a_new_password_ends_app_sign_ins_and_keeps_other_tokens(callable $change): void
     {
+        if ($this->dataName() === 'another plugin' && version_compare($GLOBALS['wp_version'], '6.2-alpha', '<')) {
+            $this->markTestSkipped('wp_set_password() has a hook since WordPress 6.2.');
+        }
         $id = $this->user('reset', 'escalated_agent');
         $signed_in = $this->sign_in('reset', 'secret123')->get_data()['token'];
         $refreshed = $this->dispatch('POST', 'auth/refresh', [], $signed_in)->get_data()['token'];
@@ -331,9 +350,10 @@ class Test_Api_Auth extends WP_UnitTestCase
         wp_update_user(['ID' => $id, 'display_name' => 'Steady']);
         $this->assertNotNull(ApiToken::find_by_token($token));
 
-        // WordPress tells the hook who the user was before only since 6.7.
+        // The hook exists since WordPress 6.2 and tells who the user was
+        // before since 6.7.
         wp_set_password('secret123', $id);
         $kept = ApiToken::find_by_token($token) !== null;
-        $this->assertSame(version_compare($GLOBALS['wp_version'], '6.7-alpha', '>='), $kept);
+        $this->assertSame(version_compare($GLOBALS['wp_version'], '6.7-alpha', '>=') || version_compare($GLOBALS['wp_version'], '6.2-alpha', '<'), $kept);
     }
 }

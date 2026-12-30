@@ -582,6 +582,15 @@ class Test_Inbound_Email_Routes extends WP_UnitTestCase
 
         $this->assertSame(200, $response->get_status(), wp_json_encode($response->get_data()));
         $this->assertSame('', (string) Ticket::find((int) $response->get_data()['ticket_id'])->guest_email);
+
+        // Also when only one of them holds an address.
+        foreach (['', 'Someone'] as $second) {
+            $mime = 'From: '.self::SENDER."\r\nFrom: {$second}\r\nTo: help@".self::DOMAIN."\r\n\r\nHi";
+            $request = new WP_REST_Request('POST', '/escalated/v1/inbound/ses');
+            $request->set_header('Content-Type', 'application/json');
+            $request->set_body(wp_json_encode(['Type' => 'Notification', 'Message' => $mime]));
+            $this->assertSame('', (new \Escalated\Mail\Ses_Adapter)->parse_request($request)->fromEmail);
+        }
     }
 
     public function test_ses_without_common_headers_reads_the_from_header_and_never_the_envelope(): void

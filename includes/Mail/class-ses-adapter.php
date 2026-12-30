@@ -460,8 +460,7 @@ class Ses_Adapter
             }
         }
 
-        // Several From headers read as a list of senders, which is refused.
-        $sender = Address_Parser::sender(implode(', ', $from));
+        $sender = count($from) === 1 ? Address_Parser::sender($from[0]) : Address_Parser::unknown(implode(', ', $from));
 
         // Extract key headers.
         foreach ($headers as $name => $value) {
