@@ -391,19 +391,20 @@ class Ses_Adapter
      */
     private function sender(array $mail): array
     {
-        // An empty list means no known sender; the envelope address is not one.
-        $listed = $mail['commonHeaders']['from'] ?? $mail['source'] ?? '';
-        $listed = implode(', ', array_filter((array) $listed, 'is_string'));
-        $sender = Address_Parser::sender($listed);
-
         $received = [];
         foreach ((array) ($mail['headers'] ?? []) as $header) {
             if (is_array($header) && strcasecmp(trim((string) ($header['name'] ?? '')), 'From') === 0) {
-                $received[] = Address_Parser::sender((string) ($header['value'] ?? ''))['email'];
+                $received[] = (string) ($header['value'] ?? '');
             }
         }
 
-        if ($received === [] || (count($received) === 1 && strcasecmp($received[0], $sender['email']) === 0)) {
+        // An empty list means no known sender; the envelope address
+        // (`source`) is not one.
+        $listed = $mail['commonHeaders']['from'] ?? $received;
+        $listed = implode(', ', array_filter((array) $listed, 'is_string'));
+        $sender = Address_Parser::sender($listed);
+
+        if ($received === [] || (count($received) === 1 && strcasecmp(Address_Parser::sender($received[0])['email'], $sender['email']) === 0)) {
             return $sender;
         }
 

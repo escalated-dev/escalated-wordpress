@@ -88,6 +88,9 @@ final class Address_Parser
                         // From here on, $bare is what follows the brackets.
                         $bare = '';
                         $at = false;
+                    } else {
+                        // Not dropped: what it splits is not one address.
+                        $bare .= ' ';
                     }
                     $i = $end;
 

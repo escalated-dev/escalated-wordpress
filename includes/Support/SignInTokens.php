@@ -37,7 +37,8 @@ final class SignInTokens
     /**
      * Password forms of other plugins call wp_set_password() themselves. So
      * does WordPress when it stores the same password with a newer hash at
-     * sign-in, which changes nothing here. It passes the old user since 6.7.
+     * sign-in, which changes nothing here. It passes the old user since 6.7;
+     * before that, setting the same password again also signs the apps out.
      */
     public static function password_set($password, $user_id, $old = null): void
     {

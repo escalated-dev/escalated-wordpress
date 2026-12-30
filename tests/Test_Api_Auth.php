@@ -196,6 +196,22 @@ class Test_Api_Auth extends WP_UnitTestCase
         $other->close();
     }
 
+    public function test_a_sign_in_whose_token_cannot_be_stored_is_an_error(): void
+    {
+        $this->user('unstored');
+        $table = ApiToken::table();
+        $fail = static fn ($sql) => preg_match('/^\s*INSERT/i', $sql) && str_contains($sql, $table) ? '' : $sql;
+        add_filter('query', $fail);
+        try {
+            $response = $this->sign_in('unstored', 'secret123');
+        } finally {
+            remove_filter('query', $fail);
+        }
+
+        $this->assertSame(500, $response->get_status());
+        $this->assertArrayNotHasKey('token', $response->get_data());
+    }
+
     public function test_too_many_codes_at_sign_in_say_when_to_try_again(): void
     {
         add_filter('escalated_access_two_factor', '__return_true');
@@ -283,8 +299,11 @@ class Test_Api_Auth extends WP_UnitTestCase
         $token = $this->sign_in('steady', 'secret123')->get_data()['token'];
 
         wp_update_user(['ID' => $id, 'display_name' => 'Steady']);
-        wp_set_password('secret123', $id);
-
         $this->assertNotNull(ApiToken::find_by_token($token));
+
+        // WordPress tells the hook who the user was before only since 6.7.
+        wp_set_password('secret123', $id);
+        $kept = ApiToken::find_by_token($token) !== null;
+        $this->assertSame(version_compare($GLOBALS['wp_version'], '6.7-alpha', '>='), $kept);
     }
 }

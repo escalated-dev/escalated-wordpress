@@ -584,6 +584,26 @@ class Test_Inbound_Email_Routes extends WP_UnitTestCase
         $this->assertSame('', (string) Ticket::find((int) $response->get_data()['ticket_id'])->guest_email);
     }
 
+    public function test_ses_without_common_headers_reads_the_from_header_and_never_the_envelope(): void
+    {
+        $email = static function (array $headers) {
+            $request = new WP_REST_Request('POST', '/escalated/v1/inbound/ses');
+            $request->set_header('Content-Type', 'application/json');
+            $request->set_body(wp_json_encode(['Type' => 'Notification', 'Message' => wp_json_encode([
+                'notificationType' => 'Received',
+                'mail' => ['source' => 'bounce@customer.example', 'headers' => $headers],
+                'receipt' => [],
+            ])]));
+
+            return (new \Escalated\Mail\Ses_Adapter)->parse_request($request)->fromEmail;
+        };
+        $from = ['name' => 'From', 'value' => 'Jane <'.self::SENDER.'>'];
+
+        $this->assertSame(self::SENDER, $email([$from]));
+        $this->assertSame('', $email([]));
+        $this->assertSame('', $email([$from, ['name' => 'from', 'value' => 'member@customer.example']]));
+    }
+
     /** @dataProvider from_headers */
     public function test_reads_the_one_sender_of_a_from_header(string $header, string $email, ?string $name = null): void
     {
@@ -602,6 +622,8 @@ class Test_Inbound_Email_Routes extends WP_UnitTestCase
             'comment in the brackets' => ['Jane <jane@example.com (work)>', 'jane@example.com', 'Jane'],
             'address in a comment in the brackets' => ['Jane <(bob@example.org) jane@example.com>', 'jane@example.com', 'Jane'],
             'address split by a comment' => ['<jane(x)doe@example.com>', ''],
+            'bare address split by a comment' => ['jane(x)doe@example.com', ''],
+            'bare address and a comment' => ['jane@example.com (work)', 'jane@example.com', ''],
             'two addresses around a comment' => ['<a@example.com (x) b@example.org>', ''],
             'two bracketed addresses' => ['<a@example.com> <b@example.org>', ''],
             'an address after the brackets' => ['<a@example.com> b@example.org', ''],

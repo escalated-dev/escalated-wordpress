@@ -208,7 +208,11 @@ class Newsletter_Controller extends Base_Controller
                 return $send;
             }
         }
-        if (! Newsletter::update_from($id, (string) $newsletter->status, $data)) {
+        $saved = Newsletter::update_from($id, (string) $newsletter->status, $data);
+        if ($saved === null) {
+            return $this->error('escalated_newsletter_not_saved', __('The newsletter could not be saved.', 'escalated'), 500);
+        }
+        if (! $saved) {
             return $this->not_editable();
         }
         if ($data['status'] === 'sending') {

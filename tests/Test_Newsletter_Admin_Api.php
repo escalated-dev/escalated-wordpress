@@ -128,6 +128,21 @@ class Test_Newsletter_Admin_Api extends WP_UnitTestCase
         $this->assertSame('After', $this->subject($draft));
     }
 
+    public function test_a_draft_that_cannot_be_saved_is_a_server_error(): void
+    {
+        wp_set_current_user($this->admin_id);
+        $draft = $this->newsletter('draft');
+        $table = \Escalated\Models\Newsletter\Newsletter::table();
+        $fail = static fn ($sql) => preg_match('/^\s*UPDATE/i', $sql) && str_contains($sql, "`{$table}`") ? '' : $sql;
+        add_filter('query', $fail);
+        try {
+            $this->assertSame(500, $this->change($draft, 'After'));
+        } finally {
+            remove_filter('query', $fail);
+        }
+        $this->assertSame('Before', $this->subject($draft));
+    }
+
     public function test_changing_a_scheduled_newsletter_needs_the_send_permission(): void
     {
         $scheduled = $this->newsletter('scheduled');

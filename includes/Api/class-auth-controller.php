@@ -154,6 +154,9 @@ class Auth_Controller extends Base_Controller
         }
 
         $issued = $this->issue_token_response($user, $abilities);
+        if ($issued['token'] === null) {
+            return $this->error('escalated_token_failed', __('Something went wrong.', 'escalated'), 500);
+        }
 
         // A password reset deletes the tokens that exist at that moment, so
         // look at the password again now that this one does.
