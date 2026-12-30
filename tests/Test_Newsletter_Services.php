@@ -201,6 +201,41 @@ class Test_Newsletter_Services extends WP_UnitTestCase
         $this->assertSame('pending', NewsletterDelivery::find_by_token('token-paused')->status);
     }
 
+    public function test_each_delivery_is_claimed_right_before_it_is_mailed(): void
+    {
+        global $wpdb;
+        \Escalated\Models\Setting::set('newsletter.rate_limit_per_minute', '100');
+        $contact = Contact::find_or_create_by_email('claim@example.com', 'Claim');
+        // What happens elsewhere while the first of two is being mailed.
+        $meanwhile = [
+            'paused' => static fn (int $id) => Newsletter::update($id, ['status' => 'paused']),
+            'taken' => static fn () => $wpdb->update(NewsletterDelivery::table(), ['status' => 'queued', 'claimed_at' => gmdate('Y-m-d H:i:s')], ['tracking_token' => 'taken-2']),
+        ];
+        foreach ($meanwhile as $case => $happens) {
+            $id = Newsletter::create(['subject' => 'Hi', 'from_email' => 's@example.com', 'target_list_id' => 1, 'body_markdown' => 'Hi', 'status' => 'sending']);
+            foreach ([1, 2] as $n) {
+                $wpdb->insert(NewsletterDelivery::table(), [
+                    'newsletter_id' => $id, 'contact_id' => (int) $contact->id, 'email_at_send' => "{$case}{$n}@example.com",
+                    'status' => 'pending', 'tracking_token' => "{$case}-{$n}", 'created_at' => current_time('mysql'),
+                ]);
+            }
+            $mailed = [];
+            $mail = static function ($sent, $mail) use (&$mailed, $happens, $id) {
+                $mailed[] = $mail['to'];
+                $happens($id);
+
+                return true;
+            };
+            add_filter('pre_wp_mail', $mail, 10, 2);
+            (new NewsletterDispatcher(new NewsletterRenderer))->dispatch_batch();
+            remove_filter('pre_wp_mail', $mail, 10);
+
+            $this->assertSame(["{$case}1@example.com"], $mailed);
+            $this->assertSame('sent', NewsletterDelivery::find_by_token("{$case}-1")->status);
+        }
+        $this->assertSame('pending', NewsletterDelivery::find_by_token('paused-2')->status);
+    }
+
     public function test_a_due_newsletter_is_planned_without_reading_it_again(): void
     {
         $contact = Contact::find_or_create_by_email('due@example.com', 'Due');
