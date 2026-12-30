@@ -23,6 +23,7 @@ All notable changes to this project will be documented in this file.
 - Requiring two-factor for all staff no longer says "Saved." when the setting could not be saved.
 - A table or column that could not be created during an update is tried again about once a minute until it is there (was recorded as done). A missing `two_factors` table is created again once two-factor is used.
 - Uninstall removes the `two_factors` table, and removes the tables it drops from the database set with `ESCALATED_DB_NAME` (was always the WordPress database). It also removes the tables that belong to or name the tickets, tags and departments it deletes, such as side conversations, workflows, automations and the audit log, which could apply to unrelated new ones after a reinstall. Contacts and newsletters stay, and contacts whose address bounced or complained are marked as opted out.
+- Tables in a database of their own (`ESCALATED_DB_NAME`) are created with that database's collation (was the WordPress one the first time).
 - Snoozing works when the plugin has its own database (`ESCALATED_DB_NAME`). Its table was created in the WordPress database.
 - Compare chat idle times in the site's timezone. On sites behind UTC, the idle cleanup ended new chats within a minute. On sites ahead of UTC, it ended idle chats hours late.
 

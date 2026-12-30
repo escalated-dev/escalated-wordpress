@@ -440,7 +440,7 @@ class Test_Activator extends WP_UnitTestCase
             Activator::maybe_upgrade();
             Activator::maybe_upgrade();
             $this->assertSame(1, $tried, 'once a minute');
-            $this->assertFalse(get_option('escalated_schema_version'));
+            $this->assertSame(Activator::SCHEMA_VERSION.Activator::INCOMPLETE, get_option('escalated_schema_version'));
             $this->assertEqualsWithDelta(time() + MINUTE_IN_SECONDS, (int) get_option($retry), 5);
 
             remove_filter('query', $broken);
@@ -522,7 +522,7 @@ class Test_Activator extends WP_UnitTestCase
                 update_option('escalated_version', '1.0.0');
                 Activator::maybe_upgrade();
                 remove_filter('query', $broken);
-                $this->assertFalse(get_option('escalated_schema_version'), $table);
+                $this->assertSame(Activator::SCHEMA_VERSION.Activator::INCOMPLETE, get_option('escalated_schema_version'), $table);
 
                 update_option('escalated_two_factor_table_retry_at', time());
                 $connection->delete(Escalated::table('settings'), ['option_key' => 'two_factor_table_retry_at']);
@@ -548,7 +548,7 @@ class Test_Activator extends WP_UnitTestCase
             Activator::maybe_upgrade();
             remove_filter('query', $broken);
             $this->assertNotFalse(get_option('escalated_two_factor_table_retry_at'));
-            $this->assertFalse(get_option('escalated_schema_version'));
+            $this->assertSame(Activator::SCHEMA_VERSION.Activator::INCOMPLETE, get_option('escalated_schema_version'));
             $this->assertSame($filled, $connection->get_var($count));
         });
     }
@@ -597,6 +597,20 @@ class Test_Activator extends WP_UnitTestCase
             Activator::maybe_upgrade();
             $this->assertSame('ESC', $connection->get_var("SELECT option_value FROM {$settings} WHERE option_key = 'ticket_reference_prefix'"));
         }, 'escalated_');
+    }
+
+    public function test_a_new_schema_is_installed_whole_while_a_retry_waits(): void
+    {
+        $this->on_own_tables(function (wpdb $connection): void {
+            $holidays = Escalated::table('holidays');
+            $connection->query("DROP TABLE {$holidays}");
+            update_option('escalated_two_factor_table_retry_at', time());
+            update_option('escalated_incomplete_tables', ['two_factors'], false);
+            update_option('escalated_schema_version', 'earlier'.Activator::INCOMPLETE);
+            Activator::maybe_upgrade();
+            $this->assertNotEmpty($connection->get_col("SHOW COLUMNS FROM {$holidays}"));
+            $this->assertSame(Activator::SCHEMA_VERSION, get_option('escalated_schema_version'));
+        });
     }
 
     public function test_a_retry_that_another_request_moved_on_is_left_to_it(): void
@@ -662,7 +676,7 @@ class Test_Activator extends WP_UnitTestCase
             update_option('escalated_two_factor_table_retry_at', time());
             Activator::maybe_upgrade();
             $this->assertSame(['settings'], get_option('escalated_incomplete_tables'));
-            $this->assertFalse(get_option('escalated_schema_version'));
+            $this->assertSame(Activator::SCHEMA_VERSION.Activator::INCOMPLETE, get_option('escalated_schema_version'));
 
             $described = [];
             update_option('escalated_two_factor_table_retry_at', time());

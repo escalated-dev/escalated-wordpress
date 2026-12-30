@@ -437,7 +437,7 @@ class Test_Two_Factor_Enforcement extends WP_UnitTestCase
                 update_option('escalated_schema_version', 'earlier');
                 $upgrade();
                 $this->assertSame(ESCALATED_VERSION, get_option('escalated_version'));
-                $this->assertFalse(get_option('escalated_schema_version'));
+                $this->assertSame(Activator::SCHEMA_VERSION.Activator::INCOMPLETE, get_option('escalated_schema_version'));
                 $this->assertEqualsWithDelta(time() + MINUTE_IN_SECONDS, (int) get_option($retry), 5);
 
                 $tried = 0;
@@ -485,10 +485,10 @@ class Test_Two_Factor_Enforcement extends WP_UnitTestCase
                 remove_filter('query', $broken);
                 $this->assertFalse(get_option($retry));
                 $this->assertSame($version, get_option('escalated_version'));
-                $this->assertFalse(get_option('escalated_schema_version'));
+                $this->assertSame(Activator::SCHEMA_VERSION.Activator::INCOMPLETE, get_option('escalated_schema_version'));
             }
             Activator::maybe_upgrade();
-            $this->assertFalse(get_option('escalated_schema_version'));
+            $this->assertSame(Activator::SCHEMA_VERSION.Activator::INCOMPLETE, get_option('escalated_schema_version'));
             $this->assertNotFalse(get_option($retry));
 
             // A retry leaves the rest of the upgrade alone.

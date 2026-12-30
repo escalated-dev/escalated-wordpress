@@ -2,7 +2,8 @@
 
 // Run the uninstall entry point with an in-memory option store and no database.
 // With the argument "separate", Escalated's tables have their own connection.
-// With "failing", contacts cannot be updated.
+// With "failing", contacts cannot be updated; with "unreadable", the settings
+// cannot be read.
 define('WP_UNINSTALL_PLUGIN', true);
 
 $options = array_fill_keys([
@@ -35,6 +36,8 @@ class wpdb
 
     public $prefix = 'example_';
 
+    public $last_error = '';
+
     public function __construct(private string $user, private string $password, private string $name, private string $host) {}
 
     public function set_prefix($prefix)
@@ -44,6 +47,12 @@ class wpdb
 
     public function get_var($sql)
     {
+        if (($GLOBALS['argv'][1] ?? '') === 'unreadable') {
+            $this->last_error = 'Lost connection';
+
+            return null;
+        }
+
         return str_contains($sql, "{$this->prefix}escalated_settings") ? '["bounced@example.test"]' : null;
     }
 
