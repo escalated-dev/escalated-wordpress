@@ -124,6 +124,27 @@ class Test_Api_Auth extends WP_UnitTestCase
         $this->assertSame('new@example.com', get_userdata($id)->user_email);
     }
 
+    public function test_a_token_revoked_during_a_profile_change_is_refused(): void
+    {
+        $id = $this->user('mailer3');
+        $token = ApiToken::create_token($id, 'Reader', ['agent'])['token'];
+        // Runs between the permission check and the change.
+        $revoke = static function ($result) use ($token) {
+            ApiToken::delete((int) ApiToken::find_by_token($token)->id);
+
+            return $result;
+        };
+        add_filter('rest_dispatch_request', $revoke, 1);
+        try {
+            $response = $this->dispatch('PUT', 'auth/profile', ['email' => 'new@example.com', 'current_password' => 'secret123'], $token);
+        } finally {
+            remove_filter('rest_dispatch_request', $revoke, 1);
+        }
+
+        $this->assertSame(401, $response->get_status());
+        $this->assertSame('mailer3@example.com', get_userdata($id)->user_email);
+    }
+
     public function test_guesses_at_the_current_password_are_limited(): void
     {
         $id = $this->user('mailer2');

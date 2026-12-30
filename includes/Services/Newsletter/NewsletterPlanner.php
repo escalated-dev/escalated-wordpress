@@ -79,6 +79,7 @@ class NewsletterPlanner
 
         $emails = array_map(fn ($c) => (string) $c->email, $contacts);
         $sendable = array_flip(array_map('strtolower', $this->bounces->filter_sendable($emails)));
+        $this->check();
 
         $rows = [];
         $now = current_time('mysql');

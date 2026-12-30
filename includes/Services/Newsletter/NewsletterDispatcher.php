@@ -23,17 +23,20 @@ class NewsletterDispatcher
         $this->reclaim_stuck_rows();
 
         $rate_limit = NewsletterConfig::rate_limit_per_minute();
+        // Also counted here, for when the shared counter cannot be saved.
+        $counted = [];
         foreach ($this->due_deliveries(NewsletterConfig::batch_size()) as $id) {
             // By the minute it is now, as a batch can take longer than one.
             $minute_key = 'escalated_newsletters_sent_'.gmdate('YmdHi');
-            $sent_this_minute = (int) get_transient($minute_key);
+            $sent_this_minute = max((int) get_transient($minute_key), $counted[$minute_key] ?? 0);
             if ($sent_this_minute >= $rate_limit) {
                 break;
             }
             if (! $this->claim($id)) {
                 continue;
             }
-            set_transient($minute_key, $sent_this_minute + 1, 2 * MINUTE_IN_SECONDS);
+            $counted[$minute_key] = $sent_this_minute + 1;
+            set_transient($minute_key, $counted[$minute_key], 2 * MINUTE_IN_SECONDS);
             $delivery = $this->load_delivery($id);
             if ($delivery) {
                 $this->dispatch_one($delivery);

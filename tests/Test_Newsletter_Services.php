@@ -236,6 +236,73 @@ class Test_Newsletter_Services extends WP_UnitTestCase
         $this->assertSame('pending', NewsletterDelivery::find_by_token('paused-2')->status);
     }
 
+    public function test_the_limit_holds_when_the_counter_cannot_be_saved(): void
+    {
+        \Escalated\Models\Setting::set('newsletter.rate_limit_per_minute', '1');
+        \Escalated\Models\Setting::set('newsletter.batch_size', '10');
+        $contact = Contact::find_or_create_by_email('limit@example.com', 'Limit');
+        $id = Newsletter::create(['subject' => 'Hi', 'from_email' => 's@example.com', 'target_list_id' => 1, 'body_markdown' => 'Hi', 'status' => 'sending']);
+        global $wpdb;
+        foreach ([1, 2, 3] as $n) {
+            $wpdb->insert(NewsletterDelivery::table(), [
+                'newsletter_id' => $id, 'contact_id' => (int) $contact->id, 'email_at_send' => "limit{$n}@example.com",
+                'status' => 'pending', 'tracking_token' => "limit-{$n}", 'created_at' => current_time('mysql'),
+            ]);
+        }
+        // The counter always reads as nothing sent.
+        foreach ([time(), time() + MINUTE_IN_SECONDS] as $time) {
+            add_filter('pre_transient_escalated_newsletters_sent_'.gmdate('YmdHi', $time), '__return_zero');
+        }
+        $mailed = 0;
+        add_filter('pre_wp_mail', static function () use (&$mailed) {
+            $mailed++;
+
+            return true;
+        });
+
+        (new NewsletterDispatcher(new NewsletterRenderer))->dispatch_batch();
+
+        $this->assertSame(1, $mailed);
+    }
+
+    public function test_a_newsletter_is_not_planned_when_the_suppression_list_cannot_be_read(): void
+    {
+        $contact = Contact::find_or_create_by_email('bounced@example.com', 'Bounced');
+        (new BounceSuppressionStore)->mark_bounced('bounced@example.com');
+        $list_id = NewsletterList::create(['name' => 'Bounced', 'kind' => 'static', 'filter_json' => null, 'created_by' => 1]);
+        global $wpdb;
+        $wpdb->insert(NewsletterListMember::table(), [
+            'list_id' => $list_id, 'contact_id' => (int) $contact->id, 'added_at' => current_time('mysql'), 'added_by' => 1,
+        ]);
+        $id = Newsletter::create(['subject' => 'Hi', 'from_email' => 's@example.com', 'target_list_id' => $list_id, 'status' => 'draft']);
+        $newsletter = Newsletter::find($id);
+        $failed = false;
+        $fail = static function ($sql) use (&$failed) {
+            if (! str_contains($sql, 'newsletter.suppressed_emails')) {
+                return $sql;
+            }
+            $failed = true;
+
+            return 'SELECT broken FROM';
+        };
+        $error = null;
+        $suppress = $wpdb->suppress_errors(true);
+        add_filter('query', $fail);
+        try {
+            (new NewsletterPlanner(new ContactSegmentResolver, new BounceSuppressionStore))->save_and_plan(static fn () => $newsletter);
+        } catch (\RuntimeException $e) {
+            $error = $e;
+        } finally {
+            remove_filter('query', $fail);
+            $wpdb->suppress_errors($suppress);
+        }
+
+        $this->assertTrue($failed);
+        $this->assertNotNull($error);
+        $this->assertSame('draft', Newsletter::find($id)->status);
+        $this->assertSame('0', $wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM '.NewsletterDelivery::table().' WHERE newsletter_id = %d', $id)));
+    }
+
     public function test_a_newsletter_is_not_planned_without_a_transaction(): void
     {
         $planner = new NewsletterPlanner(new ContactSegmentResolver, new BounceSuppressionStore);

@@ -234,6 +234,9 @@ class Auth_Controller extends Base_Controller
     public function update_profile(WP_REST_Request $request)
     {
         $user_id = $this->check_token_permission($request, 'self');
+        if ($user_id === null) {
+            return $this->token_error();
+        }
         $args = ['ID' => $user_id];
 
         if ($request->get_param('display_name') !== null) {
