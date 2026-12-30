@@ -203,7 +203,8 @@ final class RoutePermissions
         }
         if (in_array('ticket.edit', $required, true)) {
             $status = $request->get_param('status');
-            if (is_string($status) && in_array($status, self::CLOSING_STATUSES, true)) {
+            // Cleaned up the way the ticket controller reads it.
+            if (is_scalar($status) && in_array(sanitize_text_field((string) $status), self::CLOSING_STATUSES, true)) {
                 $required[] = 'ticket.close';
             }
         }

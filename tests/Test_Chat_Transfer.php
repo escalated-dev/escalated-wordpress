@@ -229,6 +229,181 @@ class Test_Chat_Transfer extends WP_UnitTestCase
         $this->assertNotContains('chat.transferred', $this->delivered());
     }
 
+    public function test_a_transfer_stands_when_another_agent_takes_the_chat_first(): void
+    {
+        $department = $this->department();
+        $routed = $this->factory->user->create(['role' => 'escalated_agent']);
+        $session = $this->active_chat();
+        ChatRoutingRule::create(['name' => 'Billing', 'department_id' => $department, 'agent_id' => $routed, 'priority' => 10, 'is_active' => 1]);
+        $this->settle();
+        $id = (int) $session->id;
+        $raced = false;
+        $race = function ($sql) use (&$raced, $id) {
+            if (! $raced && str_contains($sql, 'chat_sessions') && str_contains($sql, "AND status = 'waiting'") && preg_match('/^\s*UPDATE/i', $sql)) {
+                $raced = true;
+                ChatSession::update($id, ['status' => 'active', 'agent_id' => $this->to_agent]);
+            }
+
+            return $sql;
+        };
+        add_filter('query', $race);
+        try {
+            $response = $this->transfer($id, ['department_id' => $department]);
+        } finally {
+            remove_filter('query', $race);
+        }
+
+        $this->assertTrue($raced);
+        $this->assertSame(200, $response->get_status());
+        $fresh = ChatSession::find($id);
+        $this->assertSame($this->to_agent, (int) $fresh->agent_id);
+        $this->assertSame($department, (int) $fresh->department_id);
+    }
+
+    public function test_a_claim_the_database_refuses_is_an_error(): void
+    {
+        $department = $this->department();
+        $routed = $this->factory->user->create(['role' => 'escalated_agent']);
+        $session = $this->active_chat();
+        ChatRoutingRule::create(['name' => 'Billing', 'department_id' => $department, 'agent_id' => $routed, 'priority' => 10, 'is_active' => 1]);
+        $this->settle();
+        $fail = static fn ($sql) => str_contains($sql, 'chat_sessions') && str_contains($sql, "AND status = 'waiting'") && preg_match('/^\s*UPDATE/i', $sql) ? '' : $sql;
+        add_filter('query', $fail);
+        try {
+            $response = $this->transfer((int) $session->id, ['department_id' => $department]);
+        } finally {
+            remove_filter('query', $fail);
+        }
+
+        $this->assertSame(500, $response->get_status());
+        $this->assertSame('waiting', ChatSession::find((int) $session->id)->status);
+    }
+
+    public function test_a_chat_goes_back_to_waiting_when_its_ticket_cannot_be_assigned(): void
+    {
+        $department = $this->department();
+        $routed = $this->factory->user->create(['role' => 'escalated_agent']);
+        $session = $this->active_chat();
+        ChatRoutingRule::create(['name' => 'Billing', 'department_id' => $department, 'agent_id' => $routed, 'priority' => 10, 'is_active' => 1]);
+        $this->settle();
+        // The agent stops being staff between the claim and the assignment.
+        $left = false;
+        $leave = static function ($sql) use (&$left, $routed) {
+            if (! $left && str_contains($sql, 'chat_sessions') && str_contains($sql, "AND status = 'waiting'") && preg_match('/^\s*UPDATE/i', $sql)) {
+                $left = true;
+                get_userdata($routed)->set_role('subscriber');
+            }
+
+            return $sql;
+        };
+        add_filter('query', $leave);
+        try {
+            $response = $this->transfer((int) $session->id, ['department_id' => $department]);
+        } finally {
+            remove_filter('query', $leave);
+        }
+
+        $this->assertTrue($left);
+        $this->assertSame(422, $response->get_status());
+        $fresh = ChatSession::find((int) $session->id);
+        $this->assertSame('waiting', $fresh->status);
+        $this->assertNull($fresh->agent_id);
+        $this->assertEmpty(Ticket::find((int) $session->ticket_id)->assigned_to);
+    }
+
+    public function test_a_failed_claim_does_not_reopen_a_chat_that_ended_meanwhile(): void
+    {
+        $id = (int) $this->active_chat()->id;
+        ChatSession::update($id, ['status' => 'waiting', 'agent_id' => null]);
+
+        $this->accept_while_the_ticket_is_refused($id, static fn () => ChatSession::update($id, ['status' => 'ended']));
+
+        $fresh = ChatSession::find($id);
+        $this->assertSame('ended', $fresh->status);
+        $this->assertSame($this->to_agent, (int) $fresh->agent_id);
+    }
+
+    public function test_an_accepted_chat_and_its_ticket_agree(): void
+    {
+        $session = $this->active_chat();
+        $id = (int) $session->id;
+        ChatSession::update($id, ['status' => 'waiting', 'agent_id' => null]);
+        Ticket::update((int) $session->ticket_id, ['assigned_to' => null]);
+
+        // The ticket is not saved: the chat waits again.
+        $this->accept_while_the_ticket_is_refused($id);
+        $this->assertSame('waiting', ChatSession::find($id)->status);
+        $this->assertEmpty(Ticket::find((int) $session->ticket_id)->assigned_to);
+
+        // It is saved and a listener fails afterwards: both stay.
+        $listener = static function () {
+            throw new \LogicException('listener');
+        };
+        add_action('escalated_ticket_assigned', $listener, 1);
+        try {
+            (new ChatSessionService)->accept($id, $this->to_agent);
+            $this->fail('The listener should have failed.');
+        } catch (\LogicException $e) {
+            $this->assertSame('listener', $e->getMessage());
+        } finally {
+            remove_action('escalated_ticket_assigned', $listener, 1);
+        }
+        $fresh = ChatSession::find($id);
+        $this->assertSame('active', $fresh->status);
+        $this->assertSame($this->to_agent, (int) $fresh->agent_id);
+        $this->assertSame($this->to_agent, (int) Ticket::find((int) $session->ticket_id)->assigned_to);
+    }
+
+    private function accept_while_the_ticket_is_refused(int $session_id, ?callable $meanwhile = null): void
+    {
+        $refused = false;
+        $refuse = static function ($sql) use (&$refused, $meanwhile) {
+            if ($refused || ! str_contains($sql, 'assigned_to') || ! preg_match('/^\s*UPDATE/i', $sql)) {
+                return $sql;
+            }
+            $refused = true;
+            if ($meanwhile) {
+                $meanwhile();
+            }
+
+            return '';
+        };
+        add_filter('query', $refuse);
+        $error = null;
+        try {
+            (new ChatSessionService)->accept($session_id, $this->to_agent);
+        } catch (\RuntimeException $e) {
+            $error = $e;
+        } finally {
+            remove_filter('query', $refuse);
+        }
+        $this->assertTrue($refused);
+        $this->assertNotNull($error);
+    }
+
+    public function test_a_database_error_while_accepting_a_chat_is_a_server_error(): void
+    {
+        $id = (int) $this->active_chat()->id;
+        ChatSession::update($id, ['status' => 'waiting', 'agent_id' => null]);
+        $accept = function () use ($id) {
+            $request = new WP_REST_Request('POST', '/escalated/v1/chat/'.$id.'/accept');
+            $request->set_header('Authorization', 'Bearer '.$this->token);
+            $request->set_body_params(['agent_id' => $this->to_agent]);
+
+            return $this->server->dispatch($request)->get_status();
+        };
+        $fail = static fn ($sql) => str_contains($sql, 'chat_sessions') && preg_match('/^\s*UPDATE/i', $sql) ? '' : $sql;
+        add_filter('query', $fail);
+        try {
+            $this->assertSame(500, $accept());
+        } finally {
+            remove_filter('query', $fail);
+        }
+
+        $this->assertSame(200, $accept());
+        $this->assertSame(400, $accept(), 'already taken');
+    }
+
     public function test_an_agent_who_cannot_access_the_ticket_is_refused(): void
     {
         $department = $this->department();
@@ -242,6 +417,42 @@ class Test_Chat_Transfer extends WP_UnitTestCase
         $this->assertSame(422, $response->get_status());
         $this->assertSame($this->from_agent, (int) ChatSession::find((int) $session->id)->agent_id);
         $this->assertSame([], $this->delivered());
+    }
+
+    public function test_a_chat_is_accepted_once_and_only_by_staff(): void
+    {
+        $chats = new ChatSessionService;
+        $session = $chats->start('Visitor', 'visitor@example.com', 'Hello', $this->department());
+        ChatSession::update((int) $session->id, ['status' => 'waiting', 'agent_id' => null]);
+        $id = (int) $session->id;
+
+        try {
+            $chats->accept($id, $this->factory->user->create(['role' => 'subscriber']));
+            $this->fail('a customer accepted a chat');
+        } catch (InvalidArgumentException $e) {
+            $this->assertSame('waiting', ChatSession::find($id)->status);
+        }
+
+        // Another agent takes the chat after this one has read it as waiting.
+        $raced = false;
+        $race = function ($sql) use (&$raced, $id) {
+            if (! $raced && preg_match('/^\s*UPDATE/i', $sql) && str_contains($sql, 'chat_sessions')) {
+                $raced = true;
+                ChatSession::update($id, ['status' => 'active', 'agent_id' => $this->from_agent]);
+            }
+
+            return $sql;
+        };
+        add_filter('query', $race);
+        try {
+            $chats->accept($id, $this->to_agent);
+            $this->fail('a chat was accepted twice');
+        } catch (InvalidArgumentException $e) {
+            $this->assertTrue($raced);
+        } finally {
+            remove_filter('query', $race);
+        }
+        $this->assertSame($this->from_agent, (int) ChatSession::find($id)->agent_id);
     }
 
     public function test_chat_transferred_is_offered_to_webhooks_and_workflows(): void

@@ -40,7 +40,7 @@ class Test_Sso_Enforcement extends WP_UnitTestCase
     {
         global $wp_rest_server;
         $wp_rest_server = null;
-        unset($_COOKIE[\Escalated\Api\Sso_Controller::OAUTH_COOKIE]);
+        $_COOKIE = array_filter($_COOKIE, static fn ($name) => ! str_starts_with((string) $name, 'escalated_sso_'), ARRAY_FILTER_USE_KEY);
         wp_set_current_user(0);
         parent::tear_down();
     }
@@ -107,7 +107,7 @@ class Test_Sso_Enforcement extends WP_UnitTestCase
         Setting::set('sso', '1');
         $this->assertFalse(AccessFeatures::sso(), 'a setting does not flip the switch');
 
-        foreach ([['GET', 'login'], ['GET', 'saml/metadata'], ['POST', 'saml/acs'], ['GET', 'oauth/callback'], ['GET', 'jwt/callback'], ['POST', 'jwt/callback']] as [$method, $route]) {
+        foreach ([['GET', 'login'], ['GET', 'saml/metadata'], ['POST', 'saml/acs'], ['GET', 'complete'], ['GET', 'oauth/callback'], ['GET', 'jwt/callback'], ['POST', 'jwt/callback']] as [$method, $route]) {
             $response = $method === 'GET' ? $this->get($route) : $this->post($route);
             $this->assertSame(404, $response->get_status(), "{$method} {$route}");
         }
@@ -170,12 +170,30 @@ class Test_Sso_Enforcement extends WP_UnitTestCase
         $xml = gzinflate(base64_decode($query['SAMLRequest']));
         $this->assertSame(1, preg_match('/ID="([^"]+)"/', $xml, $m));
 
+        // The browser keeps the cookie of the sign-in it started.
+        $cookie = $response->get_headers()['Set-Cookie'];
+        $this->assertStringContainsString('HttpOnly; SameSite=Lax', $cookie);
+        $this->assertSame(1, preg_match('/^(escalated_sso_saml_[0-9a-f]{32})=([^;]+)/', $cookie, $set));
+        $_COOKIE[$set[1]] = $set[2];
+
         return $m[1];
     }
 
+    /** Post an answer to the ACS and, when it is accepted, follow the redirect. */
     private function acs(string $xml): WP_REST_Response
     {
-        return $this->post('saml/acs', ['SAMLResponse' => base64_encode($xml)]);
+        $response = $this->post('saml/acs', ['SAMLResponse' => base64_encode($xml)]);
+        $token = self::handoff_token($response);
+
+        return $token === null ? $response : $this->get('complete', ['token' => $token]);
+    }
+
+    private static function handoff_token(WP_REST_Response $response): ?string
+    {
+        $location = (string) ($response->get_headers()['Location'] ?? '');
+        parse_str((string) wp_parse_url($location, PHP_URL_QUERY), $query);
+
+        return str_contains($location, '/sso/complete') ? (string) $query['token'] : null;
     }
 
     public function test_saml_signs_in_the_matched_user_and_refuses_every_failed_check(): void
@@ -228,6 +246,56 @@ class Test_Sso_Enforcement extends WP_UnitTestCase
         $id = $this->saml_start();
         $this->assert_signed_in($this->acs($idp->response($acs, $aud, ['in_response_to' => $id])), $user, 'fresh request');
         $this->assert_refused($this->acs($idp->response($acs, $aud, ['in_response_to' => $id])), 'the same request ID again');
+    }
+
+    public function test_the_saml_login_url_helper_goes_through_the_login_endpoint(): void
+    {
+        $this->saml_on(new Escalated_Test_SamlIdp);
+
+        $this->assertSame(SsoService::url('login'), (new SsoService)->samlLoginUrl());
+    }
+
+    public function test_saml_finishes_only_in_the_browser_that_started_it_and_once(): void
+    {
+        $idp = new Escalated_Test_SamlIdp;
+        $this->saml_on($idp);
+        $user = $this->user();
+        $xml = $idp->response(SsoService::url('saml/acs'), SsoService::url('saml/metadata'), ['in_response_to' => $this->saml_start()]);
+        $browser = $_COOKIE;
+
+        // Another browser, which has started a sign-in of its own.
+        $_COOKIE = [];
+        $this->saml_start();
+        $posted = $this->post('saml/acs', ['SAMLResponse' => base64_encode($xml)]);
+        $this->assertSame(303, $posted->get_status());
+        $this->assertSame(0, get_current_user_id(), 'the ACS signed someone in');
+        $token = self::handoff_token($posted);
+        $this->assertStringNotContainsString('person@example.com', $posted->get_headers()['Location']);
+        $this->assert_refused($this->get('complete', ['token' => $token]), 'another browser');
+
+        $_COOKIE = $browser;
+        $this->assert_refused($this->get('complete', ['token' => 'made-up']), 'a made-up link');
+        $this->assert_refused($this->get('complete'), 'no link');
+        $this->assert_signed_in($this->get('complete', ['token' => $token]), $user, 'the browser that started it');
+        $this->assert_refused($this->get('complete', ['token' => $token]), 'the same link again');
+    }
+
+    public function test_saml_refuses_an_answer_whose_unsigned_part_names_another_request(): void
+    {
+        $idp = new Escalated_Test_SamlIdp;
+        $this->saml_on($idp);
+        $this->user();
+        add_filter('escalated_sso_allow_idp_initiated', '__return_true');
+        $id = $this->saml_start();
+        $xml = $idp->response(SsoService::url('saml/acs'), SsoService::url('saml/metadata'), ['in_response_to' => $id]);
+        $outer = static fn (string $with) => preg_replace('/(<samlp:Response[^>]*) InResponseTo="[^"]*"/', '$1'.$with, $xml, 1);
+
+        $this->assert_refused($this->acs($outer('')), 'made to look IdP-initiated');
+        $this->assert_refused($this->acs($outer(' InResponseTo="'.$this->saml_start().'"')), 'another request');
+
+        $unasked = $idp->response(SsoService::url('saml/acs'), SsoService::url('saml/metadata'));
+        $named = preg_replace('/<samlp:Response /', '<samlp:Response InResponseTo="'.$this->saml_start().'" ', $unasked, 1);
+        $this->assert_refused($this->acs($named), 'the assertion names no request');
     }
 
     public function test_saml_refuses_everything_without_a_certificate(): void

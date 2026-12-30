@@ -365,6 +365,9 @@
         "/escalated/v1/mobile/guest/verification": [
             "POST"
         ],
+        "/escalated/v1/sso/complete": [
+            "GET"
+        ],
         "/escalated/v1/sso/jwt/callback": [
             "GET",
             "POST"
@@ -531,6 +534,7 @@
         "admin_post_escalated_connect_extension @10 Escalated\\Support\\BrowserExtensions::connect (1)",
         "admin_post_escalated_disconnect_extension @10 Escalated\\Support\\BrowserExtensions::disconnect (1)",
         "admin_post_nopriv_escalated_connect_extension @10 Escalated\\Support\\BrowserExtensions::connect (1)",
+        "after_password_reset @10 Escalated\\Support\\SignInTokens::password_reset (1)",
         "cron_schedules @10 Escalated\\Activator::add_cron_schedules (1)",
         "deactivate_{plugin} @10 Escalated\\Deactivator::deactivate (1)",
         "escalated_auto_close @10 Escalated\\Cron\\Auto_Close::run (1)",
@@ -551,6 +555,7 @@
         "escalated_department_changed @100 Escalated\\Services\\NotificationService::on_department_changed (4)",
         "escalated_department_changed @50 Escalated\\Services\\WorkflowListener::on_department_changed (4)",
         "escalated_dispatch_newsletters @10 Escalated\\Cron\\Newsletter_Dispatch::run (1)",
+        "escalated_end_sign_ins @10 Escalated\\Support\\SignInTokens::end (1)",
         "escalated_evaluate_escalations @10 Escalated\\Cron\\Escalation_Check::run (1)",
         "escalated_internal_note_added @100 Escalated\\Services\\NotificationService::on_note_created (2)",
         "escalated_internal_note_added @50 Escalated\\Services\\WorkflowListener::on_note_created (2)",
@@ -596,6 +601,7 @@
         "escalated_ticket_updated @50 Escalated\\Services\\WorkflowListener::on_ticket_updated (1)",
         "init @10 Escalated\\Frontend\\Newsletter_Public_Routes::add_rewrites (1)",
         "plugins_loaded @10 Closure@escalated.php (1)",
+        "profile_update @10 Escalated\\Support\\SignInTokens::profile_updated (2)",
         "query @9223372036854775807 Escalated\\Services\\TicketVisibilitySql::filter (1)",
         "query_vars @10 Escalated\\Frontend\\Newsletter_Public_Routes::query_vars (1)",
         "rest_api_init @10 Escalated\\Api\\Api_Bootstrap::register_routes (1)",
@@ -642,7 +648,8 @@
         "wp_ajax_nopriv_escalated_guest_create @10 Escalated\\Frontend\\Ajax_Handler::guest_create (1)",
         "wp_ajax_nopriv_escalated_guest_reply @10 Escalated\\Frontend\\Ajax_Handler::guest_reply (1)",
         "wp_enqueue_scripts @10 Escalated\\Frontend\\Shortcodes::enqueue_assets (1)",
-        "wp_mail @10 Escalated\\Mail\\Email_Threading::add_threading_headers (1)"
+        "wp_mail @10 Escalated\\Mail\\Email_Threading::add_threading_headers (1)",
+        "wp_set_password @10 Escalated\\Support\\SignInTokens::password_set (3)"
     ],
     "frame_options": 10,
     "admin_script_keys": [

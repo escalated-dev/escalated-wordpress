@@ -225,6 +225,69 @@ class ApiToken
     }
 
     /**
+     * The name of the tokens the password sign-in (auth/login, auth/register)
+     * issues. Tokens made by hand cannot take it.
+     */
+    public const SIGN_IN_NAME = 'flutter-app';
+
+    /**
+     * Whether the password sign-in issued the token. Its name says so, and
+     * no other kind of token has only the `customer` ability.
+     */
+    public static function is_sign_in(object $record): bool
+    {
+        return empty($record->kind)
+            && ($record->name === self::SIGN_IN_NAME || json_decode((string) $record->abilities, true) === ['customer']);
+    }
+
+    /**
+     * Sign a user out of the apps they signed in to with their password.
+     * Tokens made on the API tokens screen, for a browser extension or for an
+     * AI assistant stay until they are revoked. False when a token could not
+     * be looked up or deleted.
+     */
+    public static function delete_sign_in_tokens(int $user_id): bool
+    {
+        $wpdb = \Escalated\Escalated::db();
+        $table = static::table();
+        // get_results() does not tell a failed query from an empty result.
+        if ($wpdb->query($wpdb->prepare("SELECT * FROM {$table} WHERE user_id = %d", $user_id)) === false) {
+            return false;
+        }
+
+        $done = true;
+        foreach ($wpdb->last_result as $record) {
+            if (self::is_sign_in($record)) {
+                $done = static::delete($record->id) && $done;
+            }
+        }
+
+        return $done;
+    }
+
+    /**
+     * Replace the token's secret on the same row, so deleting the token by id
+     * also ends a refresh made meanwhile. Null when this secret is no longer
+     * valid: the token was deleted or already refreshed. False when it could
+     * not be saved and the old secret still works.
+     */
+    public static function rotate(object $record): string|false|null
+    {
+        $plain_token = bin2hex(random_bytes(32));
+        $rotated = \Escalated\Escalated::db()->update(
+            static::table(),
+            ['token' => hash('sha256', $plain_token), 'updated_at' => current_time('mysql')],
+            ['id' => $record->id, 'token' => $record->token]
+        );
+
+        if ($rotated === false) {
+            return false;
+        }
+
+        return $rotated ? $plain_token : null;
+    }
+
+    /**
      * The kind of the tokens the "Connect an AI assistant" page makes. They
      * work only on the MCP endpoint (docs/mcp.md). Other tokens have no kind.
      */

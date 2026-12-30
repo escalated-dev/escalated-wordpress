@@ -197,8 +197,11 @@ class EscalationService
 
                 case 'assign_to':
                     if (! empty($value)) {
-                        $assignment_service = new AssignmentService;
-                        $assignment_service->assign($ticket_id, absint($value));
+                        try {
+                            (new AssignmentService)->assign($ticket_id, absint($value));
+                        } catch (\InvalidArgumentException $e) {
+                            // Not staff who can see the ticket; skip this action.
+                        }
                     }
                     break;
 

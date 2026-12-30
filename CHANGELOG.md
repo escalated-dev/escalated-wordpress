@@ -4,6 +4,41 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security
+
+- `POST tickets/{id}/status` asks for the permission to close tickets also when the status is sent with extra spaces or tags.
+- Changing the email address with `PATCH auth/profile` needs the current password.
+- Registering with `POST auth/register` follows the same two-factor rule when the site's default role is a staff role.
+- Signing in with `POST auth/login` asks staff who use two-factor for an authenticator or recovery code. Staff who must use two-factor but have not set it up are refused until they do.
+- `POST auth/login` is limited to five tries a minute for each account and address, and to 500 an hour for each account.
+- Changing or resetting a password signs that user out of the mobile app. API tokens made in wp-admin, browser extension tokens and MCP tokens stay.
+- Inbound email is matched on the one address in its `From` header. An address inside a display name is not read as the sender. Mail that names several senders opens a ticket without a requester and is never added to an existing ticket.
+- A SAML sign-in finishes only in the browser that started it, and the signed assertion must name the request it answers unless the whole response is signed.
+- API tokens can be given only to staff, and not to someone with permissions the person making the token does not have.
+- A newsletter that is being sent or has been sent can no longer be changed through the API. Changing a scheduled one needs the permission to send newsletters.
+- Links in newsletters are signed. A click is redirected only to a link of that newsletter. Links in newsletters already sent keep working while the newsletter still contains them.
+- Tickets and chats are given only to staff who can see the ticket. People who are no longer staff get no more emails as assignee or department member.
+
+### Fixed
+
+- Two agents can no longer accept the same waiting chat.
+- A chat goes back to waiting when its ticket could not be assigned, unless it was ended or transferred in the meantime.
+- A newsletter is saved as sending together with its deliveries. When that fails, it stays a draft or scheduled instead of counting as sent without being mailed.
+- A newsletter that was paused after too many bounces is no longer mailed to the rest of its list.
+- A slow newsletter run no longer lets the next run mail the same people again. Each delivery is taken right before it is mailed.
+- A newsletter counts as sent only when no mail is left to send, also when the database fails during a run.
+- Preview, test and "view in browser" copies of a newsletter link straight to the address, so opening those links is not counted as a click.
+- Escalation rules, automations and workflows no longer assign a ticket to a deleted user or to someone who is not staff. They skip that action and go on.
+
+### Upgrading
+
+- Apps that change a user's email with `PATCH auth/profile` must send `current_password` in the request body.
+- Apps that sign staff in with `POST auth/login` must send `code` or `recovery_code` for accounts with two-factor, and handle a 429 answer.
+- The sign-in limits use the address the web server reports. Behind a proxy, make sure the server passes on the visitor's address.
+- If your identity provider's SAML assertions do not carry `InResponseTo`, let it sign the whole response as well.
+- A token made by hand before this version with the exact name `flutter-app` cannot be told from an app sign-in, so it also ends when its owner's password changes. Make a new one with another name. That name can no longer be used for new tokens.
+- On WordPress 6.0 and 6.1, a password set by another plugin with `wp_set_password()` does not sign the apps out. Update WordPress, or revoke those tokens on the API tokens screen.
+
 ## [1.6.18] - 2026-12-29
 
 ### Changed

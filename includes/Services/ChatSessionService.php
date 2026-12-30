@@ -4,6 +4,7 @@ namespace Escalated\Services;
 
 use Escalated\Models\ChatSession;
 use Escalated\Models\Ticket;
+use Escalated\Support\ChatTakenException;
 
 class ChatSessionService
 {
@@ -148,21 +149,31 @@ class ChatSessionService
         }
 
         if ($session->status !== 'waiting') {
-            throw new \InvalidArgumentException('Chat session is not in a waiting state.');
+            throw new ChatTakenException('Chat session is not in a waiting state.');
         }
 
         if (! TicketAccess::can_receive((int) $session->ticket_id, $agent_id)) {
             throw new \InvalidArgumentException('Agent cannot access this ticket.');
         }
 
-        ChatSession::update($session_id, [
-            'agent_id' => $agent_id,
-            'status' => 'active',
-            'accepted_at' => current_time('mysql'),
-        ]);
+        if (! ChatSession::accept_if_waiting($session_id, $agent_id)) {
+            throw new ChatTakenException('Chat session is not in a waiting state.');
+        }
 
         // Assign the ticket to the agent
-        $this->assignment_service->assign($session->ticket_id, $agent_id);
+        $ticket_id = (int) $session->ticket_id;
+        $old_agent_id = Ticket::find($ticket_id)?->assigned_to;
+        try {
+            if (! $this->assignment_service->save($ticket_id, $agent_id)) {
+                throw new \RuntimeException('The ticket could not be assigned.');
+            }
+        } catch (\Throwable $e) {
+            ChatSession::release($session_id, $agent_id);
+
+            throw $e;
+        }
+        // Both are saved now, so a listener that fails does not undo them.
+        $this->assignment_service->announce($ticket_id, $agent_id, $old_agent_id);
 
         $session = ChatSession::find($session_id);
 
@@ -243,7 +254,12 @@ class ChatSessionService
             if (! $to_agent_id) {
                 $route = $this->routing->resolve($to_department_id);
                 if (! empty($route['agent_id']) && TicketAccess::can_receive($ticket_id, (int) $route['agent_id'])) {
-                    $session = $this->accept($session_id, (int) $route['agent_id']);
+                    try {
+                        $session = $this->accept($session_id, (int) $route['agent_id']);
+                    } catch (ChatTakenException) {
+                        // Someone took the chat first; the transfer stands.
+                        $session = ChatSession::find($session_id);
+                    }
                 }
             }
 

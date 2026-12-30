@@ -317,8 +317,7 @@ class Ses_Adapter
     {
         $mail = $ses_message['mail'] ?? [];
         $headers = [];
-        $from_email = '';
-        $from_name = null;
+        $sender = $this->sender($mail);
         $to_email = '';
         $subject = '';
         $message_id = $mail['messageId'] ?? null;
@@ -331,20 +330,9 @@ class Ses_Adapter
             $subject = $common['subject'] ?? '';
             $message_id = $common['messageId'] ?? $message_id;
 
-            if (! empty($common['from']) && is_array($common['from'])) {
-                $from_raw = $common['from'][0];
-                $from_email = $this->extract_email($from_raw);
-                $from_name = $this->extract_name($from_raw);
-            }
-
             if (! empty($common['to']) && is_array($common['to'])) {
                 $to_email = $this->extract_email($common['to'][0]);
             }
-        }
-
-        // Fall back to source for from address.
-        if (empty($from_email) && ! empty($mail['source'])) {
-            $from_email = $mail['source'];
         }
 
         // Fall back to destination for to address.
@@ -378,8 +366,8 @@ class Ses_Adapter
         }
 
         return new Inbound_Message(
-            fromEmail: $from_email,
-            fromName: $from_name,
+            fromEmail: $sender['email'],
+            fromName: $sender['name'] !== '' ? $sender['name'] : null,
             toEmail: $to_email,
             subject: $subject,
             bodyText: $body_text,
@@ -394,6 +382,36 @@ class Ses_Adapter
     }
 
     /**
+     * The one mailbox in the From header. SES also passes the header as it
+     * was received, which is what its DMARC verdict covers: when that is
+     * present it must be a single header naming the same address, or the
+     * message has no identified sender.
+     *
+     * @return array{email: string, name: string}
+     */
+    private function sender(array $mail): array
+    {
+        $received = [];
+        foreach ((array) ($mail['headers'] ?? []) as $header) {
+            if (is_array($header) && strcasecmp(trim((string) ($header['name'] ?? '')), 'From') === 0) {
+                $received[] = (string) ($header['value'] ?? '');
+            }
+        }
+
+        // An empty list means no known sender; the envelope address
+        // (`source`) is not one.
+        $listed = $mail['commonHeaders']['from'] ?? $received;
+        $listed = implode(', ', array_filter((array) $listed, 'is_string'));
+        $sender = Address_Parser::sender($listed);
+
+        if ($received === [] || (count($received) === 1 && strcasecmp(Address_Parser::sender($received[0])['email'], $sender['email']) === 0)) {
+            return $sender;
+        }
+
+        return Address_Parser::unknown($listed);
+    }
+
+    /**
      * Parse raw MIME content into an Inbound_Message.
      *
      * @param  string  $raw_content  The raw MIME email content.
@@ -405,8 +423,7 @@ class Ses_Adapter
         $headers = [];
         $body_text = null;
         $body_html = null;
-        $from_email = '';
-        $from_name = null;
+        $from = [];
         $to_email = '';
         $subject = '';
         $message_id = null;
@@ -422,26 +439,33 @@ class Ses_Adapter
         // Parse headers.
         $current_header = '';
         $current_value = '';
+        $is_from = false;
         foreach (preg_split('/\r?\n/', $header_section) as $line) {
             if (preg_match('/^\s+/', $line) && ! empty($current_header)) {
                 // Continuation of previous header.
                 $current_value .= ' '.trim($line);
                 $headers[$current_header] = $current_value;
+                if ($is_from) {
+                    $from[count($from) - 1] = $current_value;
+                }
             } elseif (preg_match('/^([^:]+):\s*(.*)$/', $line, $matches)) {
                 $current_header = $matches[1];
                 $current_value = $matches[2];
                 $headers[$current_header] = $current_value;
+                // Every From header, as the same name twice keeps only the last.
+                $is_from = strcasecmp(trim($current_header), 'From') === 0;
+                if ($is_from) {
+                    $from[] = $current_value;
+                }
             }
         }
+
+        $sender = count($from) === 1 ? Address_Parser::sender($from[0]) : Address_Parser::unknown(implode(', ', $from));
 
         // Extract key headers.
         foreach ($headers as $name => $value) {
             $lower = strtolower($name);
             switch ($lower) {
-                case 'from':
-                    $from_email = $this->extract_email($value);
-                    $from_name = $this->extract_name($value);
-                    break;
                 case 'to':
                     $to_email = $this->extract_email($value);
                     break;
@@ -531,8 +555,8 @@ class Ses_Adapter
         }
 
         return new Inbound_Message(
-            fromEmail: $from_email,
-            fromName: $from_name,
+            fromEmail: $sender['email'],
+            fromName: $sender['name'] !== '' ? $sender['name'] : null,
             toEmail: $to_email,
             subject: $subject,
             bodyText: $body_text,
@@ -613,20 +637,5 @@ class Ses_Adapter
         }
 
         return trim($value);
-    }
-
-    /**
-     * Extract a display name from a "Name <email>" formatted string.
-     *
-     * @param  string  $value  The string to extract from.
-     * @return string|null The extracted name, or null if not present.
-     */
-    private function extract_name(string $value): ?string
-    {
-        if (preg_match('/^(.+?)\s*</', $value, $matches)) {
-            return trim($matches[1], ' "');
-        }
-
-        return null;
     }
 }

@@ -1,11 +1,14 @@
 <?php
 
 use Escalated\Escalated;
+use Escalated\Models\ChatSession;
 use Escalated\Models\Department;
 use Escalated\Models\Reply;
 use Escalated\Models\Setting;
 use Escalated\Models\Ticket;
 use Escalated\Services\BroadcastService;
+use Escalated\Services\ChatSessionService;
+use Escalated\Services\TicketAccess;
 use Escalated\Services\TicketService;
 
 class Test_Ticket_Visibility extends WP_UnitTestCase
@@ -77,6 +80,38 @@ class Test_Ticket_Visibility extends WP_UnitTestCase
         $result = Ticket::all(['search' => 'access ticket']);
         $this->assertSame([$this->visible], array_map('intval', array_column($result['items'], 'id')));
         $this->assertSame(0, Ticket::all(['department_id' => $this->other_department])['total']);
+    }
+
+    public function test_a_failed_chat_claim_is_released_when_the_agent_can_no_longer_see_the_ticket(): void
+    {
+        $id = (int) TicketAccess::without_restriction(fn () => ChatSession::create(['ticket_id' => $this->visible, 'status' => 'waiting']));
+        $claimed = $moved = false;
+        // The ticket moves to a hidden department right after the claim.
+        $move = function ($sql) use (&$claimed, &$moved) {
+            if (preg_match('/^\s*UPDATE/i', $sql) && str_contains($sql, 'chat_sessions')) {
+                $claimed = true;
+            } elseif ($claimed && ! $moved && preg_match('/^\s*SELECT/i', $sql) && str_contains($sql, Ticket::table())) {
+                $moved = true;
+                TicketAccess::without_restriction(fn () => Escalated::db()->update(Ticket::table(), ['department_id' => $this->other_department], ['id' => $this->visible]));
+            }
+
+            return $sql;
+        };
+        add_filter('query', $move);
+        $error = null;
+        try {
+            (new ChatSessionService)->accept($id, $this->agent);
+        } catch (\InvalidArgumentException $e) {
+            $error = $e->getMessage();
+        } finally {
+            remove_filter('query', $move);
+        }
+
+        $this->assertTrue($moved);
+        $this->assertSame('Ticket not found.', $error, 'refused after the claim');
+        $session = TicketAccess::without_restriction(static fn () => ChatSession::find($id));
+        $this->assertSame('waiting', $session->status);
+        $this->assertNull($session->agent_id);
     }
 
     public function test_search_hides_foreign_ticket(): void

@@ -48,8 +48,21 @@ class Newsletter_Dispatch
         )) ?: [];
 
         $planner = new NewsletterPlanner(new ContactSegmentResolver, new BounceSuppressionStore);
-        foreach ($rows as $newsletter) {
-            $planner->plan($newsletter);
+        foreach ($rows as $row) {
+            // It may have been edited since it was selected. Planning uses only
+            // its list, so claim it with that one instead of reading it again:
+            // a claimed newsletter without deliveries would count as sent.
+            try {
+                $planner->save_and_plan(static fn () => $wpdb->query($wpdb->prepare(
+                    "UPDATE {$table} SET status = 'sending' WHERE id = %d AND status = 'scheduled' AND scheduled_at <= %s AND COALESCE(target_list_id, 0) = %d",
+                    (int) $row->id,
+                    $now,
+                    (int) $row->target_list_id
+                )) === 1 ? $row : null);
+            } catch (\Throwable $e) {
+                // Still scheduled, so the next run tries again.
+                error_log(sprintf('Escalated: newsletter %d could not be planned: %s', (int) $row->id, $e->getMessage()));
+            }
         }
     }
 }

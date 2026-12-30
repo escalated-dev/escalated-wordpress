@@ -22,23 +22,24 @@ class NewsletterDispatcher
 
         $this->reclaim_stuck_rows();
 
-        $batch_size = NewsletterConfig::batch_size();
         $rate_limit = NewsletterConfig::rate_limit_per_minute();
-        $minute_key = 'escalated_newsletters_sent_'.gmdate('YmdHi');
-        $sent_this_minute = (int) get_transient($minute_key);
-        $allowance = max(0, $rate_limit - $sent_this_minute);
-
-        if ($allowance > 0) {
-            $claim_limit = min($batch_size, $allowance);
-            $ids = $this->claim_pending($claim_limit);
-            if ($ids !== []) {
-                set_transient($minute_key, $sent_this_minute + count($ids), 2 * MINUTE_IN_SECONDS);
+        // Also counted here, for when the shared counter cannot be saved.
+        $counted = [];
+        foreach ($this->due_deliveries(NewsletterConfig::batch_size()) as $id) {
+            // By the minute it is now, as a batch can take longer than one.
+            $minute_key = 'escalated_newsletters_sent_'.gmdate('YmdHi');
+            $sent_this_minute = max((int) get_transient($minute_key), $counted[$minute_key] ?? 0);
+            if ($sent_this_minute >= $rate_limit) {
+                break;
             }
-            foreach ($ids as $id) {
-                $delivery = $this->load_delivery((int) $id);
-                if ($delivery) {
-                    $this->dispatch_one($delivery);
-                }
+            if (! $this->claim($id)) {
+                continue;
+            }
+            $counted[$minute_key] = $sent_this_minute + 1;
+            set_transient($minute_key, $counted[$minute_key], 2 * MINUTE_IN_SECONDS);
+            $delivery = $this->load_delivery($id);
+            if ($delivery) {
+                $this->dispatch_one($delivery);
             }
         }
 
@@ -46,38 +47,41 @@ class NewsletterDispatcher
         $this->check_auto_pause();
     }
 
-    /**
-     * @return array<int>
-     */
-    private function claim_pending(int $limit): array
+    /** A delivery that can be mailed now; takes the current time. */
+    private static function due(): string
+    {
+        return "status = 'pending'
+            AND newsletter_id IN (SELECT id FROM ".Newsletter::table()." WHERE status = 'sending')
+            AND (next_attempt_at IS NULL OR next_attempt_at <= %s)";
+    }
+
+    /** @return array<int> */
+    private function due_deliveries(int $limit): array
     {
         $wpdb = \Escalated\Escalated::db();
-        $table = NewsletterDelivery::table();
-        $now = current_time('mysql');
 
-        $wpdb->query('START TRANSACTION');
-        $ids = $wpdb->get_col($wpdb->prepare(
-            "SELECT id FROM {$table}
-             WHERE status = 'pending'
-               AND (next_attempt_at IS NULL OR next_attempt_at <= %s)
-             ORDER BY id ASC
-             LIMIT %d
-             FOR UPDATE",
-            $now,
+        return array_map('intval', $wpdb->get_col($wpdb->prepare(
+            'SELECT id FROM '.NewsletterDelivery::table().' WHERE '.self::due().' ORDER BY id ASC LIMIT %d',
+            current_time('mysql'),
             $limit
-        )) ?: [];
+        )) ?: []);
+    }
 
-        if ($ids !== []) {
-            $placeholders = implode(',', array_fill(0, count($ids), '%d'));
-            $wpdb->query($wpdb->prepare(
-                "UPDATE {$table} SET status = 'queued', claimed_at = %s WHERE id IN ({$placeholders})",
-                $now,
-                ...array_map('intval', $ids)
-            ));
-        }
-        $wpdb->query('COMMIT');
+    /**
+     * Take one delivery right before it is mailed. False when it is no longer
+     * due: another run took it, or its newsletter was paused.
+     */
+    private function claim(int $id): bool
+    {
+        $wpdb = \Escalated\Escalated::db();
 
-        return array_map('intval', $ids);
+        // In UTC, as reclaim_stuck_rows() compares it.
+        return $wpdb->query($wpdb->prepare(
+            'UPDATE '.NewsletterDelivery::table()." SET status = 'queued', claimed_at = %s WHERE id = %d AND ".self::due(),
+            gmdate('Y-m-d H:i:s'),
+            $id,
+            current_time('mysql')
+        )) === 1;
     }
 
     private function dispatch_one(object $delivery): void
@@ -179,26 +183,19 @@ class NewsletterDispatcher
         ));
     }
 
+    /** One statement, so a failed read cannot pass for "nothing left to mail". */
     private function finalize_completed_newsletters(): void
     {
         $wpdb = \Escalated\Escalated::db();
-        $newsletters = $wpdb->get_results(
-            'SELECT id, sent_at FROM '.Newsletter::table()." WHERE status = 'sending'"
-        ) ?: [];
-        $deliveries = NewsletterDelivery::table();
-        foreach ($newsletters as $n) {
-            $remaining = (int) $wpdb->get_var($wpdb->prepare(
-                "SELECT COUNT(*) FROM {$deliveries}
-                 WHERE newsletter_id = %d AND status IN ('pending','queued')",
-                (int) $n->id
-            ));
-            if ($remaining === 0) {
-                Newsletter::update((int) $n->id, [
-                    'status' => 'sent',
-                    'sent_at' => $n->sent_at ?: current_time('mysql'),
-                ]);
-            }
-        }
+        $now = current_time('mysql');
+        $wpdb->query($wpdb->prepare(
+            'UPDATE '.Newsletter::table()." SET status = 'sent', sent_at = COALESCE(sent_at, %s), updated_at = %s
+             WHERE status = 'sending' AND id NOT IN (
+                 SELECT newsletter_id FROM ".NewsletterDelivery::table()." WHERE status IN ('pending', 'queued')
+             )",
+            $now,
+            $now
+        ));
     }
 
     private function check_auto_pause(): void

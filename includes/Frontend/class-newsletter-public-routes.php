@@ -81,20 +81,36 @@ class Newsletter_Public_Routes
 
     private function handle_click(string $token): void
     {
-        $encoded = isset($_GET['u']) ? (string) wp_unslash($_GET['u']) : '';
-        $decoded = base64_decode(strtr($encoded, '-_', '+/'), true);
-        if ($decoded === false) {
-            status_header(400);
-            exit('Bad request');
+        $target = self::click_target($token, wp_unslash($_GET['u'] ?? ''), wp_unslash($_GET[NewsletterRenderer::SIGNATURE_PARAM] ?? ''));
+        if ($target === null) {
+            wp_die(esc_html__('This link does not work.', 'escalated'), '', ['response' => 400]);
         }
-        $scheme = strtolower((string) wp_parse_url($decoded, PHP_URL_SCHEME));
-        if (! in_array($scheme, ['http', 'https'], true)) {
-            status_header(400);
-            exit('Bad request');
-        }
-        (new NewsletterTracker(new BounceSuppressionStore))->record_click($token, $decoded);
-        wp_redirect($decoded, 302);
+        (new NewsletterTracker(new BounceSuppressionStore))->record_click($token, $target);
+        wp_redirect($target, 302);
         exit;
+    }
+
+    /**
+     * Where a click goes, or null: only to a link of the newsletter it was
+     * mailed in.
+     *
+     * @param  mixed  $encoded  The `u` parameter.
+     * @param  mixed  $signature  The signature parameter.
+     */
+    public static function click_target(string $token, $encoded, $signature): ?string
+    {
+        $decoded = is_string($encoded) && is_string($signature) ? base64_decode(strtr($encoded, '-_', '+/'), true) : false;
+        if ($decoded === false) {
+            return null;
+        }
+        // Links mailed before they were signed hold the address as it was in
+        // the HTML, with &amp; for &.
+        $target = $signature === '' ? NewsletterRenderer::link_target($decoded) : $decoded;
+        if (! in_array(strtolower((string) wp_parse_url($target, PHP_URL_SCHEME)), ['http', 'https'], true)) {
+            return null;
+        }
+
+        return (new NewsletterRenderer)->is_tracked_link($token, $target, $signature) ? $target : null;
     }
 
     private function handle_unsubscribe(string $token): void
@@ -152,7 +168,7 @@ class Newsletter_Public_Routes
         $template = ! empty($newsletter->template_id)
             ? NewsletterTemplate::find((int) $newsletter->template_id)
             : null;
-        $html = (new NewsletterRenderer)->render($delivery, $newsletter, $contact, $template);
+        $html = (new NewsletterRenderer)->render($delivery, $newsletter, $contact, $template, false);
         status_header(200);
         header('Content-Type: text/html; charset=utf-8');
         echo $html;

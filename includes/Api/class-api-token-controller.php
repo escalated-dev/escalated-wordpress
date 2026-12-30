@@ -9,6 +9,8 @@ namespace Escalated\Api;
 use Escalated\Models\ApiToken;
 use Escalated\Models\AuditLog;
 use Escalated\Services\SecretMask;
+use Escalated\Services\TicketAccess;
+use Escalated\Support\AccessEnforcer;
 use WP_REST_Request;
 use WP_REST_Response;
 use WP_REST_Server;
@@ -191,6 +193,15 @@ class Api_Token_Controller extends Base_Controller
         ]);
     }
 
+    /** Whether a token for this user would do more than the person making it can. */
+    private function exceeds_maker(int $user_id): bool
+    {
+        $maker = (int) $this->acting_user_id;
+
+        return (TicketAccess::is_admin($user_id) && ! TicketAccess::is_admin($maker))
+            || array_diff(AccessEnforcer::tool_permissions($user_id), AccessEnforcer::tool_permissions($maker)) !== [];
+    }
+
     /**
      * Create a new API token.
      *
@@ -208,11 +219,20 @@ class Api_Token_Controller extends Base_Controller
         if (empty($name)) {
             return $this->error('escalated_missing_name', __('Token name is required.', 'escalated'), 422);
         }
+        if ($name === ApiToken::SIGN_IN_NAME) {
+            return $this->error('escalated_reserved_name', __('This name is reserved for app sign-ins. Choose another one.', 'escalated'), 422);
+        }
 
         // Validate user exists.
         $user = get_userdata($user_id);
         if (! $user) {
             return $this->error('escalated_invalid_user', __('User not found.', 'escalated'), 404);
+        }
+        if (! TicketAccess::is_staff($user_id)) {
+            return $this->error('escalated_invalid_user', __('API tokens can only be given to staff.', 'escalated'), 422);
+        }
+        if ($user_id !== $this->acting_user_id && $this->exceeds_maker($user_id)) {
+            return $this->error('escalated_invalid_user', __('This user has permissions you do not have.', 'escalated'), 422);
         }
 
         // Parse abilities.

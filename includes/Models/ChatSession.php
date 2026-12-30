@@ -152,6 +152,48 @@ class ChatSession
     }
 
     /**
+     * Give a session to an agent only if it is still waiting. True when this
+     * call took it, so two agents cannot accept the same chat.
+     *
+     * @throws \RuntimeException when the database refuses
+     */
+    public static function accept_if_waiting(int $id, int $agent_id): bool
+    {
+        $wpdb = \Escalated\Escalated::db();
+        $table = static::table();
+        $now = current_time('mysql');
+
+        $taken = $wpdb->query(
+            $wpdb->prepare(
+                "UPDATE {$table} SET status = 'active', agent_id = %d, accepted_at = %s, updated_at = %s WHERE id = %d AND status = 'waiting'",
+                $agent_id,
+                $now,
+                $now,
+                $id
+            )
+        );
+        if ($taken === false) {
+            throw new \RuntimeException('The chat session could not be saved.');
+        }
+
+        return $taken === 1;
+    }
+
+    /**
+     * Put a session back to waiting only while this agent still has it, as it
+     * may have been ended or transferred since. Also when the user can no
+     * longer see its ticket, which may be why the claim failed.
+     */
+    public static function release(int $id, int $agent_id): void
+    {
+        \Escalated\Services\TicketAccess::without_restriction(static fn () => \Escalated\Escalated::db()->update(
+            static::table(),
+            ['status' => 'waiting', 'agent_id' => null, 'accepted_at' => null, 'updated_at' => current_time('mysql')],
+            ['id' => $id, 'status' => 'active', 'agent_id' => $agent_id]
+        ));
+    }
+
+    /**
      * Get idle sessions (no activity within cutoff).
      */
     public static function get_idle(string $cutoff): array

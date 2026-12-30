@@ -41,4 +41,27 @@ class Newsletter
         $wpdb = \Escalated\Escalated::db();
         $wpdb->update(self::table(), array_merge($attrs, ['updated_at' => current_time('mysql')]), ['id' => $id]);
     }
+
+    /**
+     * Update a newsletter only while it still has the status it was read
+     * with, as it may have been scheduled or started sending since. False
+     * when it has another status now, null when it could not be saved.
+     */
+    public static function update_from(int $id, string $status, array $attrs): ?bool
+    {
+        $updated = \Escalated\Escalated::db()->update(
+            self::table(),
+            array_merge($attrs, ['updated_at' => current_time('mysql')]),
+            ['id' => $id, 'status' => $status]
+        );
+        if ($updated === false) {
+            return null;
+        }
+        // No row is counted either when nothing in it changed.
+        if ($updated === 0) {
+            return ($attrs['status'] ?? $status) === $status && self::find($id)?->status === $status;
+        }
+
+        return true;
+    }
 }

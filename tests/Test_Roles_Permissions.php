@@ -393,7 +393,7 @@ class Test_Roles_Permissions extends WP_UnitTestCase
         $this->switch_on();
         $token = $this->token_for($this->user_with(['ticket.view', 'ticket.edit']));
 
-        foreach (['closed', 'resolved'] as $status) {
+        foreach (['closed', 'resolved', 'resolved ', '<b>closed</b>'] as $status) {
             $ticket = $this->ticket();
             $this->assertSame(403, $this->call($token, 'POST', 'tickets/'.$ticket->reference.'/status', ['status' => $status])->get_status(), $status);
         }
@@ -471,5 +471,58 @@ class Test_Roles_Permissions extends WP_UnitTestCase
         $this->boot_rest();
         wp_set_current_user($this->admin_id);
         $this->assertSame(403, $this->server->dispatch(new WP_REST_Request('GET', '/escalated/v1/unmapped-thing'))->get_status());
+    }
+
+    public function test_an_api_token_cannot_be_given_to_someone_with_more_permissions_than_its_maker(): void
+    {
+        $this->switch_on();
+        $maker = $this->user_with(['admin.access', 'api_token.manage', 'ticket.view', 'ticket.edit']);
+        $less = $this->user_with(['ticket.view']);
+        $more = $this->user_with(['ticket.view', 'ticket.delete']);
+        $token = $this->token_for($maker);
+        $create = fn (int $user) => $this->call($token, 'POST', 'admin/api-tokens', ['name' => 'Desk', 'user_id' => $user])->get_status();
+
+        $this->assertSame(201, $create($less));
+        $this->assertSame(201, $create($maker));
+        $this->assertSame(422, $create($more));
+        $this->assertSame(422, $create($this->admin_id));
+    }
+
+    public function test_with_the_switch_off_an_api_token_is_held_to_its_makers_capabilities(): void
+    {
+        $maker = $this->user_with(['ticket.view', 'api_token.manage']);
+        $less = $this->user_with(['ticket.view']);
+        $more = $this->user_with(['ticket.view', 'ticket.assign']);
+        $this->switch_on(false);
+        $token = $this->token_for($maker);
+        $create = fn (int $user) => $this->call($token, 'POST', 'admin/api-tokens', ['name' => 'Desk', 'user_id' => $user])->get_status();
+
+        $this->assertSame(201, $create($less));
+        $this->assertSame(422, $create($more));
+    }
+
+    public function test_a_ticket_is_only_assigned_to_staff(): void
+    {
+        $ticket = $this->ticket();
+        $customer = $this->factory->user->create(['role' => 'subscriber']);
+        $agent = $this->factory->user->create(['role' => 'escalated_agent']);
+        wp_set_current_user($this->admin_id);
+        $assign = function (int $user) use ($ticket) {
+            return $this->post_screen([
+                'escalated_ticket_action' => 'assign', 'ticket_id' => $ticket->id, 'assigned_to' => $user,
+                '_escalated_nonce' => wp_create_nonce('escalated_ticket_action_'.$ticket->id),
+            ], static fn () => (new Admin_Tickets)->handle_actions());
+        };
+
+        $this->assertStringContainsString('message=error', $assign($customer));
+        $this->assertEmpty(Ticket::find($ticket->id)->assigned_to);
+        $this->assertStringContainsString('message=assigned', $assign($agent));
+        $this->assertSame($agent, (int) Ticket::find($ticket->id)->assigned_to);
+
+        $response = $this->call($this->token_for($this->admin_id), 'POST', 'tickets', ['subject' => 'S', 'description' => 'D', 'assigned_to' => $customer]);
+        $this->assertSame(422, $response->get_status());
+
+        $this->expectException(InvalidArgumentException::class);
+        (new \Escalated\Services\AssignmentService)->assign((int) $ticket->id, $customer);
     }
 }

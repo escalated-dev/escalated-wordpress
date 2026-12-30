@@ -211,6 +211,7 @@ to give the IdP. With `sso_provider` `none`, `sso/login` answers 404.
 | `GET sso/login` | Start sign-in with the chosen provider |
 | `GET sso/saml/metadata` | SP metadata XML; its URL is the default SP entity ID |
 | `POST sso/saml/acs` | SAML assertion consumer (HTTP-POST) |
+| `GET sso/complete` | Second half of a SAML sign-in, in the browser that started it |
 | `GET sso/oauth/callback` | OAuth 2 / OIDC redirect URI |
 | `GET\|POST sso/jwt/callback` | JWT hand-off (`jwt` parameter) |
 
@@ -227,7 +228,12 @@ permalinks (the ACS URL must not carry a `?rest_route=` query).
   must be an AuthnRequest this site issued in the last 10 minutes, consumed on
   use and stored server-side in `escalated_sso_message_ids`; unsolicited
   responses only with `ESCALATED_SSO_ALLOW_IDP_INITIATED`; an assertion ID is
-  accepted once.
+  accepted once. The signed assertion must name the same request in its
+  `SubjectConfirmationData`, unless the whole Response is signed. An accepted
+  answer is passed on to `sso/complete` in an encrypted link that works once,
+  for 2 minutes, and only in the browser that holds the cookie `sso/login`
+  set (HttpOnly, SameSite=Lax). A sign-in the IdP started has no such cookie
+  and finishes at the ACS.
 - **OAuth 2 / OIDC**: authorization code with PKCE (`S256`) and a single-use
   `state`, kept server-side (a transient) under an HttpOnly, SameSite=Lax
   cookie for 10 minutes; the code is exchanged server to server and the
@@ -281,6 +287,28 @@ issue a token named `flutter-app` with the user's role: `*` for Escalated
 admins, `agent` for other staff and `customer` for everyone else.
 `auth/refresh` replaces the token with one of the same name, abilities and
 expiry.
+
+- **Two-factor**: staff who have it on must send an authenticator `code` or a
+  `recovery_code` in the body with the password. Without one the answer is 403
+  `two_factor_required`. Staff who must use two-factor but have not set it up
+  are refused until they do so in wp-admin. Customers are not affected.
+- **Limits**: five tries a minute for each account and address, and 500 an
+  hour for each account, except from addresses it signed in from before.
+  Above that the answer is 429 with `Retry-After`.
+- **Email changes**: `auth/profile` needs `current_password` in the body when
+  the email changes.
+- **Password changes**: a password change or reset ends every `flutter-app`
+  token of that user. Tokens made on the API tokens screen, browser extension
+  and MCP tokens stay; revoke those on their own screens. Before WordPress
+  6.7, code that sets the same password again also ends the
+  `flutter-app` tokens. On WordPress 6.0 and 6.1, a plugin that calls
+  `wp_set_password()` itself does not end them; a password reset or a change
+  on the profile screen does. If the database refuses, the error log says so
+  and WP-Cron tries again every minute.
+
+The name `flutter-app` is reserved: a token made by hand cannot take it.
+`POST admin/api-tokens` gives tokens to staff only, and not to someone with
+permissions the person making the token does not have.
 
 An admin-only token cannot reach the agent routes; give a token both `agent`
 and `admin` (or `*`) for both. A valid token without the ability is answered

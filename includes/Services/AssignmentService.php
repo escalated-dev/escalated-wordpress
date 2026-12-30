@@ -8,6 +8,12 @@ use Escalated\Models\TicketActivity;
 
 class AssignmentService
 {
+    /** Whether a user can be given a ticket: staff who can see it. */
+    public static function can_take(object $ticket, int $agent_id): bool
+    {
+        return TicketAccess::is_staff($agent_id) && TicketAccess::allows((array) $ticket, $agent_id);
+    }
+
     /**
      * Assign a ticket to an agent.
      *
@@ -18,18 +24,44 @@ class AssignmentService
      * @param  int  $agent_id  WordPress user ID of the agent.
      * @param  int|null  $causer_id  User who triggered the assignment (null for system).
      * @return object The updated ticket.
+     *
+     * @throws \InvalidArgumentException when the ticket does not exist, or the
+     *                                   agent is not staff who can see it
      */
     public function assign(int $ticket_id, int $agent_id, ?int $causer_id = null): object
+    {
+        $old_agent_id = Ticket::find($ticket_id)?->assigned_to;
+        $this->save($ticket_id, $agent_id);
+
+        return $this->announce($ticket_id, $agent_id, $old_agent_id, $causer_id);
+    }
+
+    /**
+     * Save who a ticket is assigned to, and nothing else. False when the
+     * database refuses.
+     *
+     * @throws \InvalidArgumentException as assign()
+     */
+    public function save(int $ticket_id, int $agent_id): bool
     {
         $ticket = Ticket::find($ticket_id);
         if (! $ticket) {
             throw new \InvalidArgumentException('Ticket not found.');
         }
+        if (! self::can_take($ticket, $agent_id)) {
+            throw new \InvalidArgumentException('Agent cannot access this ticket.');
+        }
 
-        $old_agent_id = $ticket->assigned_to;
+        return Ticket::update($ticket_id, ['assigned_to' => $agent_id]);
+    }
 
-        Ticket::update($ticket_id, ['assigned_to' => $agent_id]);
-
+    /**
+     * Log a saved assignment and fire escalated_ticket_assigned.
+     *
+     * @param  int|string|null  $old_agent_id  Who had the ticket before.
+     */
+    public function announce(int $ticket_id, int $agent_id, $old_agent_id, ?int $causer_id = null): object
+    {
         $this->log_activity($ticket_id, $causer_id, 'assigned', [
             'old_agent_id' => $old_agent_id,
             'new_agent_id' => $agent_id,

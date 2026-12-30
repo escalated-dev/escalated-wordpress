@@ -19,6 +19,9 @@ class Newsletter_Controller extends Base_Controller
 {
     use NewsletterHttp;
 
+    /** The statuses in which a newsletter has not gone out yet. */
+    private const EDITABLE = ['draft', 'scheduled'];
+
     public function register_routes(): void
     {
         if (! NewsletterConfig::is_enabled()) {
@@ -118,10 +121,14 @@ class Newsletter_Controller extends Base_Controller
             }
         }
 
-        $id = Newsletter::create(array_merge($data, ['created_by' => get_current_user_id()]));
-        $newsletter = Newsletter::find($id);
-        if ($data['status'] === 'sending' && $newsletter) {
-            (new NewsletterPlanner(new \Escalated\Services\Newsletter\ContactSegmentResolver, new \Escalated\Services\Newsletter\BounceSuppressionStore))->plan($newsletter);
+        $id = 0;
+        $create = static function () use (&$id, $data): bool {
+            $id = Newsletter::create(array_merge($data, ['created_by' => get_current_user_id()]));
+
+            return $id > 0;
+        };
+        if (! $this->save($id, $data, $create)) {
+            return $this->not_saved();
         }
 
         return $this->redirect_response(rest_url('escalated/v1/admin/newsletters/'.$id));
@@ -176,8 +183,8 @@ class Newsletter_Controller extends Base_Controller
         if (! $newsletter) {
             return $this->error('escalated_newsletter_not_found', __('Newsletter not found.', 'escalated'), 404);
         }
-        if (! in_array($newsletter->status, ['draft', 'scheduled'], true)) {
-            return $this->error('escalated_unprocessable', __('Only drafts and scheduled newsletters can be edited.', 'escalated'), 422);
+        if (! in_array($newsletter->status, self::EDITABLE, true)) {
+            return $this->not_editable();
         }
 
         return $this->inertia('Escalated/Admin/Newsletters/Edit', $this->compose_props() + ['newsletter' => $newsletter]);
@@ -190,25 +197,70 @@ class Newsletter_Controller extends Base_Controller
         if (! $newsletter) {
             return $this->error('escalated_newsletter_not_found', __('Newsletter not found.', 'escalated'), 404);
         }
+        if (! in_array($newsletter->status, self::EDITABLE, true)) {
+            return $this->not_editable();
+        }
         $data = $this->validate_form($request);
         if (is_wp_error($data)) {
             return $data;
         }
-        if (in_array($data['status'], ['scheduled', 'sending'], true)) {
+        // A scheduled newsletter goes out as it stands, so changing one is as
+        // good as sending it.
+        if ($newsletter->status !== 'draft' || $data['status'] !== 'draft') {
             $send = $this->newsletters_send_check();
             if (is_wp_error($send)) {
                 return $send;
             }
         }
-        Newsletter::update($id, $data);
-        if ($data['status'] === 'sending') {
-            $updated = Newsletter::find($id);
-            if ($updated) {
-                (new NewsletterPlanner(new \Escalated\Services\Newsletter\ContactSegmentResolver, new \Escalated\Services\Newsletter\BounceSuppressionStore))->plan($updated);
-            }
+        $saved = null;
+        $update = static function () use (&$saved, $id, $newsletter, $data): bool {
+            $saved = Newsletter::update_from($id, (string) $newsletter->status, $data);
+
+            return $saved === true;
+        };
+        if (! $this->save($id, $data, $update)) {
+            return $saved === false ? $this->not_editable() : $this->not_saved();
         }
 
         return $this->redirect_response(rest_url('escalated/v1/admin/newsletters/'.$id));
+    }
+
+    /**
+     * Save a newsletter with $write and, when it goes out now, plan its
+     * deliveries with it. False when either failed.
+     *
+     * @param  int  $id  Set by $write for a new one.
+     * @param  callable(): bool  $write
+     */
+    private function save(int &$id, array $data, callable $write): bool
+    {
+        if ($data['status'] !== 'sending') {
+            return $write();
+        }
+        $saved = false;
+        try {
+            (new NewsletterPlanner(new \Escalated\Services\Newsletter\ContactSegmentResolver, new \Escalated\Services\Newsletter\BounceSuppressionStore))->save_and_plan(static function () use (&$id, &$saved, $data, $write) {
+                $saved = $write();
+
+                return $saved ? (object) (['id' => $id] + $data) : null;
+            });
+        } catch (\Throwable $e) {
+            error_log('Escalated: a newsletter could not be sent: '.$e->getMessage());
+
+            return false;
+        }
+
+        return $saved;
+    }
+
+    private function not_saved(): WP_Error
+    {
+        return $this->error('escalated_newsletter_not_saved', __('The newsletter could not be saved.', 'escalated'), 500);
+    }
+
+    private function not_editable(): WP_Error
+    {
+        return $this->error('escalated_unprocessable', __('Only drafts and scheduled newsletters can be edited.', 'escalated'), 422);
     }
 
     public function destroy(WP_REST_Request $request)
@@ -218,11 +270,11 @@ class Newsletter_Controller extends Base_Controller
         if (! $newsletter) {
             return $this->error('escalated_newsletter_not_found', __('Newsletter not found.', 'escalated'), 404);
         }
-        if ($newsletter->status !== 'draft') {
+        // The status is part of the delete: sending may start in the meantime.
+        if ($newsletter->status !== 'draft'
+            || ! \Escalated\Escalated::db()->delete(Newsletter::table(), ['id' => $id, 'status' => 'draft'])) {
             return $this->error('escalated_unprocessable', __('Only drafts can be deleted.', 'escalated'), 422);
         }
-        $wpdb = \Escalated\Escalated::db();
-        $wpdb->delete(Newsletter::table(), ['id' => $id]);
 
         return $this->redirect_response(rest_url('escalated/v1/admin/newsletters'));
     }

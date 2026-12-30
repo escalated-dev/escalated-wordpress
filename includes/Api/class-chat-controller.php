@@ -198,8 +198,10 @@ class Chat_Controller extends Base_Controller
             $session = $service->accept($session_id, $agent_id);
 
             return $this->success($session);
-        } catch (\Throwable $e) {
+        } catch (\InvalidArgumentException $e) {
             return $this->error('escalated_chat_error', $e->getMessage(), 400);
+        } catch (\Throwable $e) {
+            return $this->error('escalated_chat_error', $e->getMessage(), 500);
         }
     }
 
