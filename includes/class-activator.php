@@ -158,8 +158,9 @@ class Activator
         ));
         if ($claimed === false) {
             // The settings table can be the missing one. The database gives
-            // this lock to one connection, until it is closed.
-            $claimed = (int) $db->get_var($db->prepare('SELECT GET_LOCK(%s, 0)', 'escalated_'.md5(DB_NAME.$settings)));
+            // this lock to one connection, until it is closed. Without locks
+            // (null) only the time below limits the retries.
+            $claimed = (int) ($db->get_var($db->prepare('SELECT GET_LOCK(%s, 0)', 'escalated_'.md5(DB_NAME.$settings))) ?? 1);
         }
         // The options can be out of date when another request tried it.
         wp_cache_delete('alloptions', 'options');
@@ -170,15 +171,16 @@ class Activator
         // Set first, so that it is tried again also when this request ends
         // early.
         update_option(self::TABLES_RETRY, $next, true);
-        $missing = static fn (): array => array_filter(
-            ['settings', 'permissions', 'roles', 'role_permissions', 'webhooks'],
-            static fn ($table) => $db->get_col('SHOW COLUMNS FROM '.Escalated::table($table)) === []
+        $columns = static fn (): array => array_map(
+            static fn ($table) => $db->get_col('SHOW COLUMNS FROM '.Escalated::table($table)),
+            ['settings', 'permissions', 'roles', 'role_permissions', 'webhooks']
         );
-        $before = $missing();
+        $before = $columns();
         self::create_schema();
-        if (array_diff($before, $missing()) !== []) {
-            // The upgrade could not fill a table that was missing. The roles
-            // admins edit are WordPress roles, which this leaves alone.
+        if ($columns() !== $before) {
+            // The upgrade could not fill a table that was missing or lacked
+            // a column. The roles admins edit are WordPress roles, which
+            // this leaves alone.
             self::seed_permissions();
             self::insert_default_settings();
             Services\WebhookDispatcher::migrate_legacy_setting();
