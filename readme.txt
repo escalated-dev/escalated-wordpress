@@ -4,7 +4,7 @@ Tags: helpdesk, support, tickets, customer support, SLA, ticketing system
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 1.6.17
+Stable tag: 1.6.18
 License: MIT
 License URI: https://opensource.org/licenses/MIT
 
@@ -112,6 +112,14 @@ Escalated sends nothing to an AI provider unless an administrator turns on AI as
 6. Customer portal ticket view with reply form.
 
 == Changelog ==
+
+= 1.6.18 =
+* Security: the chat widget keeps only known-safe HTML in replies and articles.
+* Security: turning two-factor off and replacing recovery codes need a code. Two-factor attempts are limited to five a minute.
+* Security: updated the bundled phpseclib and Guzzle.
+* Fixed: end live chats that no agent answers and compare chat idle times in the site timezone.
+* Fixed: complete tables that an update could not create, and use the right database for snoozing and saved views when the plugin has its own.
+* Changed: uninstall removes all tables that belong to deleted tickets, tags and departments. Contacts and newsletters stay.
 
 = 1.6.17 =
 * Suppress ticket emails during live chat and resume them for follow-up replies.

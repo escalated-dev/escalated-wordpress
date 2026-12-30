@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.6.18] - 2026-12-29
+
 ### Changed
 
 - **Dependencies:** firebase/php-jwt 7.3.1 and guzzlehttp/promises 3.3.0 in the bundled `vendor/`.
