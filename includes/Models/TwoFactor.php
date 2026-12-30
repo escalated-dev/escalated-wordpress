@@ -184,7 +184,7 @@ class TwoFactor
             return false;
         }
 
-        return (int) $wpdb->query($wpdb->prepare(
+        $saved = $wpdb->query($wpdb->prepare(
             "INSERT INTO `{$table}` (user_id, secret, recovery_codes, created_at, updated_at) VALUES (%d, %s, %s, %s, %s)
              ON DUPLICATE KEY UPDATE secret = IF(confirmed_at IS NULL, VALUES(secret), secret),
                  recovery_codes = IF(confirmed_at IS NULL, VALUES(recovery_codes), recovery_codes),
@@ -194,7 +194,11 @@ class TwoFactor
             static::encode_recovery_codes($codes),
             $now,
             $now
-        )) > 0;
+        ));
+
+        // Read back: the count of changed rows depends on the connection's
+        // flags, and the row of a confirmed enrolment stays as it is.
+        return $saved !== false && static::pending_for_user($user_id)?->secret === $encrypted;
     }
 
     /**

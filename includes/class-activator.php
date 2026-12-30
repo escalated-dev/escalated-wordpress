@@ -156,6 +156,11 @@ class Activator
             $now,
             time()
         ));
+        if ($claimed === false) {
+            // The settings table can be the missing one. The database gives
+            // this lock to one connection, until it is closed.
+            $claimed = (int) $db->get_var($db->prepare('SELECT GET_LOCK(%s, 0)', 'escalated_'.md5(DB_NAME.$settings)));
+        }
         // The options can be out of date when another request tried it.
         wp_cache_delete('alloptions', 'options');
         if ($claimed === 0) {
@@ -163,13 +168,15 @@ class Activator
         }
 
         // Set first, so that it is tried again also when this request ends
-        // early. The settings table can be the missing one, so a claim that
-        // failed goes on: this time limits it too.
+        // early.
         update_option(self::TABLES_RETRY, $next, true);
-        $filled = [$settings, Escalated::table('permissions'), Escalated::table('roles'), Escalated::table('role_permissions')];
-        $existed = array_filter($filled, static fn ($table) => $db->get_col("SHOW COLUMNS FROM {$table}") !== []);
+        $missing = static fn (): array => array_filter(
+            ['settings', 'permissions', 'roles', 'role_permissions', 'webhooks'],
+            static fn ($table) => $db->get_col('SHOW COLUMNS FROM '.Escalated::table($table)) === []
+        );
+        $before = $missing();
         self::create_schema();
-        if (! Escalated::$schema_incomplete || count($existed) < count($filled)) {
+        if (array_diff($before, $missing()) !== []) {
             // The upgrade could not fill a table that was missing. The roles
             // admins edit are WordPress roles, which this leaves alone.
             self::seed_permissions();
