@@ -241,7 +241,12 @@ class ChatSessionService
             if (! $to_agent_id) {
                 $route = $this->routing->resolve($to_department_id);
                 if (! empty($route['agent_id']) && TicketAccess::can_receive($ticket_id, (int) $route['agent_id'])) {
-                    $session = $this->accept($session_id, (int) $route['agent_id']);
+                    try {
+                        $session = $this->accept($session_id, (int) $route['agent_id']);
+                    } catch (\InvalidArgumentException $e) {
+                        // Someone took the chat first; the transfer stands.
+                        $session = ChatSession::find($session_id);
+                    }
                 }
             }
 

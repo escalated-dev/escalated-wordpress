@@ -12,8 +12,12 @@ use Escalated\Models\ApiToken;
  */
 final class SignInTokens
 {
+    /** Runs again for a user whose tokens could not be deleted. */
+    public const RETRY_HOOK = 'escalated_end_sign_ins';
+
     public static function register(): void
     {
+        add_action(self::RETRY_HOOK, [self::class, 'end']);
         add_action('after_password_reset', [self::class, 'password_reset']);
         add_action('profile_update', [self::class, 'profile_updated'], 10, 2);
         add_action('wp_set_password', [self::class, 'password_set'], 10, 3);
@@ -22,7 +26,7 @@ final class SignInTokens
     /** @param  \WP_User  $user */
     public static function password_reset($user): void
     {
-        ApiToken::delete_sign_in_tokens((int) $user->ID);
+        self::end((int) $user->ID);
     }
 
     /** @param  \WP_User  $old  The user before the update. */
@@ -30,7 +34,7 @@ final class SignInTokens
     {
         $user = get_userdata((int) $user_id);
         if ($user && $user->user_pass !== $old->user_pass) {
-            ApiToken::delete_sign_in_tokens((int) $user_id);
+            self::end((int) $user_id);
         }
     }
 
@@ -46,6 +50,21 @@ final class SignInTokens
         if ($old instanceof \WP_User && wp_check_password((string) $password, $old->user_pass, (int) $user_id)) {
             return;
         }
-        ApiToken::delete_sign_in_tokens((int) $user_id);
+        self::end((int) $user_id);
+    }
+
+    /**
+     * End the user's app sign-ins. When the database refuses, log it and try
+     * again in a minute until it works. That also ends a sign-in made in the
+     * meantime, as it cannot be told from the older ones.
+     */
+    public static function end($user_id): void
+    {
+        $user_id = (int) $user_id;
+        if (ApiToken::delete_sign_in_tokens($user_id)) {
+            return;
+        }
+        error_log(sprintf('Escalated: could not end the app sign-ins of user %d after a password change. Trying again in a minute.', $user_id));
+        wp_schedule_single_event(time() + MINUTE_IN_SECONDS, self::RETRY_HOOK, [$user_id]);
     }
 }

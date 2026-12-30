@@ -229,6 +229,37 @@ class Test_Chat_Transfer extends WP_UnitTestCase
         $this->assertNotContains('chat.transferred', $this->delivered());
     }
 
+    public function test_a_transfer_stands_when_another_agent_takes_the_chat_first(): void
+    {
+        $department = $this->department();
+        $routed = $this->factory->user->create(['role' => 'escalated_agent']);
+        $session = $this->active_chat();
+        ChatRoutingRule::create(['name' => 'Billing', 'department_id' => $department, 'agent_id' => $routed, 'priority' => 10, 'is_active' => 1]);
+        $this->settle();
+        $id = (int) $session->id;
+        $raced = false;
+        $race = function ($sql) use (&$raced, $id) {
+            if (! $raced && str_contains($sql, 'chat_sessions') && str_contains($sql, "AND status = 'waiting'") && preg_match('/^\s*UPDATE/i', $sql)) {
+                $raced = true;
+                ChatSession::update($id, ['status' => 'active', 'agent_id' => $this->to_agent]);
+            }
+
+            return $sql;
+        };
+        add_filter('query', $race);
+        try {
+            $response = $this->transfer($id, ['department_id' => $department]);
+        } finally {
+            remove_filter('query', $race);
+        }
+
+        $this->assertTrue($raced);
+        $this->assertSame(200, $response->get_status());
+        $fresh = ChatSession::find($id);
+        $this->assertSame($this->to_agent, (int) $fresh->agent_id);
+        $this->assertSame($department, (int) $fresh->department_id);
+    }
+
     public function test_an_agent_who_cannot_access_the_ticket_is_refused(): void
     {
         $department = $this->department();

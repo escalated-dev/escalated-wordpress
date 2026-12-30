@@ -10,6 +10,7 @@ use Escalated\Models\Setting;
 use Escalated\Models\TwoFactor;
 use Escalated\Services\TwoFactorService;
 use Escalated\Support\MobileLoginLimiter;
+use Escalated\Support\SignInTokens;
 
 class Test_Api_Auth extends WP_UnitTestCase
 {
@@ -310,6 +311,48 @@ class Test_Api_Auth extends WP_UnitTestCase
         $this->assertSame(403, $this->sign_in('unenrolled', 'secret123')->get_status());
         $this->assertSame([], ApiToken::for_user($id));
         $this->assertSame(200, $this->sign_in('customer', 'secret123')->get_status());
+    }
+
+    public function test_registration_follows_the_two_factor_rule_when_new_accounts_are_staff(): void
+    {
+        add_filter('escalated_access_two_factor', '__return_true');
+        Setting::set('two_factor_required', '1');
+        update_option('users_can_register', 1);
+        $register = fn (string $email) => $this->dispatch('POST', 'auth/register', ['email' => $email, 'password' => 'secret123']);
+
+        update_option('default_role', 'escalated_agent');
+        $this->assertSame(403, $register('new-staff@example.com')->get_status());
+        $this->assertSame([], ApiToken::for_user(get_user_by('email', 'new-staff@example.com')->ID));
+
+        update_option('default_role', 'subscriber');
+        $response = $register('new-customer@example.com');
+        $this->assertSame(201, $response->get_status());
+        $this->assertNotNull(ApiToken::find_by_token($response->get_data()['token']));
+    }
+
+    /** @dataProvider failing_revocations */
+    public function test_app_sign_ins_that_could_not_be_ended_are_ended_later(string $statement): void
+    {
+        $id = $this->user('later');
+        $token = $this->sign_in('later', 'secret123')->get_data()['token'];
+        $table = ApiToken::table();
+        $fail = static fn ($sql) => str_starts_with(ltrim($sql), $statement) && str_contains($sql, $table) ? '' : $sql;
+        add_filter('query', $fail);
+        try {
+            reset_password(get_userdata($id), 'another456');
+        } finally {
+            remove_filter('query', $fail);
+        }
+
+        $this->assertNotNull(ApiToken::find_by_token($token));
+        $this->assertNotFalse(wp_next_scheduled(SignInTokens::RETRY_HOOK, [$id]));
+        do_action(SignInTokens::RETRY_HOOK, $id);
+        $this->assertNull(ApiToken::find_by_token($token));
+    }
+
+    public function failing_revocations(): array
+    {
+        return ['lookup' => ['SELECT'], 'deletion' => ['DELETE']];
     }
 
     /** @dataProvider password_changes */

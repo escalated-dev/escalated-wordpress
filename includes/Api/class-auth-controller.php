@@ -198,7 +198,17 @@ class Auth_Controller extends Base_Controller
             return $this->error('escalated_registration_failed', $user_id->get_error_message(), 422);
         }
 
-        return $this->success($this->issue_token_response($user = get_userdata($user_id), $this->login_abilities($user)), 201);
+        // The site's default role can make a new account staff.
+        $user = get_userdata($user_id);
+        $abilities = $this->login_abilities($user);
+        if ($abilities !== ['customer']) {
+            $refused = $this->two_factor_error($user, $this->body_params($request));
+            if ($refused !== null) {
+                return $refused;
+            }
+        }
+
+        return $this->success($this->issue_token_response($user, $abilities), 201);
     }
 
     /**

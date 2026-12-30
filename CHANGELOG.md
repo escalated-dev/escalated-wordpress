@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Security
 
 - Changing the email address with `PATCH auth/profile` needs the current password.
+- Registering with `POST auth/register` follows the same two-factor rule when the site's default role is a staff role.
 - Signing in with `POST auth/login` asks staff who use two-factor for an authenticator or recovery code. Staff who must use two-factor but have not set it up are refused until they do.
 - `POST auth/login` is limited to five tries a minute for each account and address, and to 500 an hour for each account.
 - Changing or resetting a password signs that user out of the mobile app. API tokens made in wp-admin, browser extension tokens and MCP tokens stay.

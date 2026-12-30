@@ -243,15 +243,26 @@ class ApiToken
     /**
      * Sign a user out of the apps they signed in to with their password.
      * Tokens made on the API tokens screen, for a browser extension or for an
-     * AI assistant stay until they are revoked.
+     * AI assistant stay until they are revoked. False when a token could not
+     * be looked up or deleted.
      */
-    public static function delete_sign_in_tokens(int $user_id): void
+    public static function delete_sign_in_tokens(int $user_id): bool
     {
-        foreach (static::for_user($user_id) as $record) {
+        $wpdb = \Escalated\Escalated::db();
+        $table = static::table();
+        // get_results() does not tell a failed query from an empty result.
+        if ($wpdb->query($wpdb->prepare("SELECT * FROM {$table} WHERE user_id = %d", $user_id)) === false) {
+            return false;
+        }
+
+        $done = true;
+        foreach ($wpdb->last_result as $record) {
             if (self::is_sign_in($record)) {
-                static::delete($record->id);
+                $done = static::delete($record->id) && $done;
             }
         }
+
+        return $done;
     }
 
     /**

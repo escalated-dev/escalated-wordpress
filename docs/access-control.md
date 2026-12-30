@@ -303,7 +303,8 @@ expiry.
   6.7, code that sets the same password again also ends the
   `flutter-app` tokens. On WordPress 6.0 and 6.1, a plugin that calls
   `wp_set_password()` itself does not end them; a password reset or a change
-  on the profile screen does.
+  on the profile screen does. If the database refuses, the error log says so
+  and WP-Cron tries again every minute.
 
 The name `flutter-app` is reserved: a token made by hand cannot take it.
 `POST admin/api-tokens` gives tokens to staff only, and not to someone with
