@@ -241,8 +241,12 @@ class Ses_Adapter
             return false;
         }
 
-        // Build the string to sign based on message type.
+        // Build the string to sign based on message type. Type is part of the
+        // signed text, so only the types SNS sends are accepted.
         $message_type = $json['Type'] ?? '';
+        if (! in_array($message_type, ['Notification', 'SubscriptionConfirmation', 'UnsubscribeConfirmation'], true)) {
+            return false;
+        }
         $string_to_sign = $this->build_string_to_sign($json, $message_type);
 
         $signature = base64_decode($json['Signature'] ?? '');
