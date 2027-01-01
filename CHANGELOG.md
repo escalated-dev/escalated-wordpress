@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.6.20] - 2027-01-01
+
 ### Security
 
 - The Amazon SES webhook accepts only the three message types Amazon SNS sends. Any other type is refused before its signature is checked.

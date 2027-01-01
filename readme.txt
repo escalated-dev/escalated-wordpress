@@ -4,7 +4,7 @@ Tags: helpdesk, support, tickets, customer support, SLA, ticketing system
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 1.6.19
+Stable tag: 1.6.20
 License: MIT
 License URI: https://opensource.org/licenses/MIT
 
@@ -112,6 +112,9 @@ Escalated sends nothing to an AI provider unless an administrator turns on AI as
 6. Customer portal ticket view with reply form.
 
 == Changelog ==
+
+= 1.6.20 =
+* Security: the Amazon SES webhook accepts only the three message types Amazon SNS sends.
 
 = 1.6.19 =
 * Security: changing the email address in the mobile API needs the current password.
