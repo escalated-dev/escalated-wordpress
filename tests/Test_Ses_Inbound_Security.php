@@ -384,6 +384,18 @@ class Test_Ses_Inbound_Security extends WP_UnitTestCase
         ];
     }
 
+    public function test_a_type_sns_does_not_send_is_refused_even_with_a_matching_signature(): void
+    {
+        foreach (['Other', '', "Other\nType\nNotification"] as $type) {
+            $payload = $this->subscription_confirmation(['Type' => $type]);
+            $request = new WP_REST_Request('POST', '/escalated/v1/inbound/ses');
+            $request->set_header('Content-Type', 'application/json');
+            $request->set_body(wp_json_encode($payload));
+
+            $this->assertFalse((new Ses_Adapter)->verify_request($request), wp_json_encode($type));
+        }
+    }
+
     // =========================================================================
     // Helpers
     // =========================================================================
